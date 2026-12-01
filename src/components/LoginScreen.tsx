@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
-import { Mail, Lock, Eye, EyeOff, ArrowRight, Building2, ShieldCheck, WifiOff } from 'lucide-react';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+} from 'firebase/auth';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, KeyRound } from 'lucide-react';
 import { signInWithGoogle } from '../lib/googleWorkspace';
-import { applyAuthPersistence, auth } from '../lib/firebase';
+import { applyAuthPersistence, auth, BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/firebase';
 
 interface LoginScreenProps {
   onCancel?: () => void;
@@ -12,20 +16,67 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessage }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(false);
+  const [setupMasterMode, setSetupMasterMode] = useState(false);
+  const [offerMasterSetup, setOfferMasterSetup] = useState(false);
   const [error, setError] = useState<string | null>(blockedMessage || null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loadingEmail, setLoadingEmail] = useState(false);
   const [loadingGoogle, setLoadingGoogle] = useState(false);
 
+  const masterEmailLower = BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfoMsg(null);
+    setOfferMasterSetup(false);
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password) {
       setError('Preencha seu e-mail e senha para entrar.');
+      return;
+    }
+
+    if (setupMasterMode) {
+      if (cleanEmail !== masterEmailLower) {
+        setError(
+          `A ativação inicial direta é exclusiva para o Master (${BOOTSTRAPPED_ADMIN_EMAIL}). Outros usuários são criados pelo painel Master.`,
+        );
+        return;
+      }
+      if (password.length < 6) {
+        setError('A senha Master deve ter pelo menos 6 caracteres.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('As senhas digitadas não coincidem.');
+        return;
+      }
+
+      setLoadingEmail(true);
+      try {
+        await applyAuthPersistence(rememberDevice);
+        await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      } catch (err) {
+        const code = (err as { code?: string }).code || '';
+        if (code === 'auth/email-already-in-use') {
+          setSetupMasterMode(false);
+          setConfirmPassword('');
+          setError('A conta Master já existe. Faça login normalmente ou clique em "Esqueci minha senha".');
+        } else if (code === 'auth/operation-not-allowed') {
+          setError(
+            'Ative o provedor E-mail/senha no Firebase Console (Authentication → Sign-in method → E-mail/senha) para criar o acesso Master.',
+          );
+        } else if (code === 'auth/weak-password') {
+          setError('Escolha uma senha mais forte (mínimo 6 caracteres).');
+        } else {
+          setError((err as Error).message || 'Não foi possível criar o acesso Master.');
+        }
+      } finally {
+        setLoadingEmail(false);
+      }
       return;
     }
 
@@ -40,7 +91,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
         code === 'auth/wrong-password' ||
         code === 'auth/user-not-found'
       ) {
-        setError('E-mail ou senha inválidos. Verifique suas credenciais ou solicite acesso ao Administrador Master.');
+        if (cleanEmail === masterEmailLower) {
+          setOfferMasterSetup(true);
+          setError(
+            `Não foi possível entrar com ${BOOTSTRAPPED_ADMIN_EMAIL}. Se você ainda não criou a senha Master neste projeto Firebase, clique no botão abaixo para criar agora.`,
+          );
+        } else {
+          setError('E-mail ou senha inválidos. Verifique suas credenciais ou solicite acesso ao Administrador Master.');
+        }
       } else if (code === 'auth/operation-not-allowed') {
         setError(
           'Login por E-mail/senha ainda não ativado no Firebase Console (Authentication → Sign-in method → E-mail/senha).',
@@ -101,24 +159,47 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
     }
   };
 
+  const activateMasterSetupMode = () => {
+    setEmail(BOOTSTRAPPED_ADMIN_EMAIL);
+    setConfirmPassword('');
+    setError(null);
+    setInfoMsg(null);
+    setOfferMasterSetup(false);
+    setSetupMasterMode(true);
+  };
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
       <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8">
-        <div className="mb-6">
-          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-            CustoBase · Plataforma Multi-Loja
-          </p>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Entrar no CustoBase
+        <div className="mb-6 text-center">
+          <img
+            src="/assets/aistudio/LOGO__3feb9f85.png"
+            alt="Crepelocks"
+            className="w-20 h-20 mx-auto rounded-full object-contain"
+          />
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {setupMasterMode ? 'Ativar Acesso Master' : 'Crepelocks Gestão da Rede'}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Informe seu e-mail e senha de acesso para entrar no painel da sua loja.
+          <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            {setupMasterMode
+              ? `Defina a senha inicial da conta principal (${BOOTSTRAPPED_ADMIN_EMAIL}).`
+              : 'Informe seu e-mail e senha de acesso para entrar no painel da sua loja.'}
           </p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 leading-relaxed">
-            {error}
+          <div className="mb-4 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300 leading-relaxed space-y-2">
+            <p>{error}</p>
+            {offerMasterSetup && (
+              <button
+                type="button"
+                onClick={activateMasterSetupMode}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 text-xs font-semibold transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Criar senha Master agora
+              </button>
+            )}
           </div>
         )}
 
@@ -140,8 +221,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                readOnly={setupMasterMode}
                 placeholder="nome@empresa.com.br"
-                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700"
+                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700 read-only:bg-slate-100 dark:read-only:bg-slate-900"
               />
             </div>
           </div>
@@ -149,24 +231,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Senha
+                {setupMasterMode ? 'Nova senha Master' : 'Senha'}
               </label>
-              <button
-                type="button"
-                onClick={() => void handlePasswordReset()}
-                className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
-              >
-                Esqueci minha senha
-              </button>
+              {!setupMasterMode && (
+                <button
+                  type="button"
+                  onClick={() => void handlePasswordReset()}
+                  className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                >
+                  Esqueci minha senha
+                </button>
+              )}
             </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
+                autoComplete={setupMasterMode ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Sua senha de acesso"
+                placeholder={setupMasterMode ? 'Mínimo 6 caracteres' : 'Sua senha de acesso'}
                 className="w-full pl-9 pr-10 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700"
               />
               <button
@@ -179,6 +263,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
               </button>
             </div>
           </div>
+
+          {setupMasterMode && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Confirmar senha Master
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repita a senha Master"
+                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-700/30 focus:border-emerald-700"
+                />
+              </div>
+            </div>
+          )}
 
           <label className="flex items-center gap-2 pt-0.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
             <input
@@ -195,8 +298,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
             disabled={loadingEmail || loadingGoogle}
             className="w-full py-2.5 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
           >
-            {loadingEmail ? 'Validando credenciais...' : 'Entrar com E-mail e Senha'}
+            {loadingEmail
+              ? setupMasterMode
+                ? 'Criando acesso Master...'
+                : 'Validando credenciais...'
+              : setupMasterMode
+                ? 'Criar e Entrar como Master'
+                : 'Entrar com E-mail e Senha'}
           </button>
+
+          {setupMasterMode && (
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupMasterMode(false);
+                  setConfirmPassword('');
+                  setError(null);
+                }}
+                className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Voltar para o login normal
+              </button>
+            </div>
+          )}
         </form>
 
         <div className="my-5 flex items-center gap-3">
@@ -231,27 +356,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onCancel, blockedMessa
           </svg>
           {loadingGoogle ? 'Conectando ao Google...' : 'Entrar com conta Google vinculada'}
         </button>
-
-        <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
-          <div className="flex items-start gap-2.5">
-            <Building2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span>
-              Bases isoladas por loja para <strong>Matriz, Filiais e Franquias</strong> com replicação controlada.
-            </span>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span>
-              Perfis hierárquicos: <strong>Administrador Master</strong>, <strong>Administrador</strong> e <strong>Franqueado</strong>.
-            </span>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <WifiOff className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span>
-              Sincronização em nuvem com suporte offline local via IndexedDB.
-            </span>
-          </div>
-        </div>
 
         {onCancel && (
           <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 text-center">

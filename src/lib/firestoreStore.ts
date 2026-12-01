@@ -354,8 +354,13 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
   const uid = firebaseUser.uid;
   const email = (firebaseUser.email || '').trim().toLowerCase();
   const displayName = (firebaseUser.displayName || email.split('@')[0] || 'Usuário').slice(0, 120);
-  const isPasswordProvider = firebaseUser.providerData.some((p) => p.providerId === 'password');
-  const isGoogleProvider = firebaseUser.providerData.some((p) => p.providerId === 'google.com');
+  const tokenResult = await firebaseUser.getIdTokenResult().catch(() => null);
+  const isPasswordProvider =
+    firebaseUser.providerData.some((p) => p.providerId === 'password') ||
+    tokenResult?.signInProvider === 'password';
+  const isGoogleProvider =
+    firebaseUser.providerData.some((p) => p.providerId === 'google.com') ||
+    tokenResult?.signInProvider === 'google.com';
   const isBootstrapped =
     email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
     (firebaseUser.emailVerified === true || isPasswordProvider);
