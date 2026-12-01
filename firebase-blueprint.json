@@ -1,0 +1,308 @@
+{
+  "entities": {
+    "MasterMarker": {
+      "title": "MasterMarker",
+      "description": "Trusted registry document identifying an Administrador Master UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted registry document identifying an Administrador or Administrador Master UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with 3-tier RBAC role (admin_master, admin, franqueado) and assigned store IDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin_master", "admin", "franqueado"] },
+        "active": { "type": "boolean" },
+        "authMethod": { "type": "string", "enum": ["google", "password"] },
+        "assignedStoreIds": { "type": "array", "description": "Store IDs assigned to this user (max 30)." },
+        "workspaceOwnerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "active", "authMethod", "assignedStoreIds", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Independent franchise or corporate store unit with isolated cost, recipe/CMV, backup, and log subcollections.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "enum": ["matriz", "filial", "franquia"] },
+        "active": { "type": "boolean" },
+        "seeded": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberIds": { "type": "array", "description": "Authorized UIDs for this store (Master + Admins + assigned Franchisees, max 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "city", "type", "active", "seeded", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Ingredient category inside a specific store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "alertThresholdPct": { "type": "number" },
+        "sortOrder": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "description", "alertThresholdPct", "sortOrder", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Store-scoped official ingredient with baseCost and 12+ month prices map.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "categorySortOrder": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "supplier": { "type": "string", "maxLength": 140 },
+        "packageSize": { "type": "number" },
+        "baseCost": { "type": "number" },
+        "alertThresholdPct": { "type": "number" },
+        "prices": { "type": "object" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "sku", "name", "categoryId", "categoryName", "categorySortOrder", "unit", "supplier", "packageSize", "baseCost", "alertThresholdPct", "prices", "active", "sortOrder", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "PricingCostOverride": {
+      "title": "PricingCostOverride",
+      "description": "Store-scoped unit pricing cost override for an ingredient, decoupling recipe CMV calculation from monthly quote history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ingredientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unitPrice": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "ingredientId", "unitPrice", "ownerId", "memberIds", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Store-scoped technical recipe sheet linking ingredients, unit gramatures/reference costs, and category/subgroup organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subcategory": { "type": "string", "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "yieldPortions": { "type": "number" },
+        "prepMinutes": { "type": "number" },
+        "laborOverhead": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "category", "yieldPortions", "prepMinutes", "laborOverhead", "notes", "items", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Store-scoped menu product with monthly selling price projections and optional manual monthly cost overrides.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subcategory": { "type": "string", "maxLength": 80 },
+        "sortOrder": { "type": "number" },
+        "recipeId": { "type": "string", "maxLength": 128 },
+        "sellingPrice": { "type": "number", "description": "Selling price (>= 0; 0 means unpriced awaiting quote)." },
+        "packagingCost": { "type": "number" },
+        "targetMarginPct": { "type": "number" },
+        "monthlyVolume": { "type": "number" },
+        "monthlyPrices": { "type": "object" },
+        "monthlyManualCosts": { "type": "object" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "sku", "name", "recipeId", "sellingPrice", "packagingCost", "targetMarginPct", "monthlyVolume", "monthlyPrices", "monthlyManualCosts", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable activity log entry scoped to a store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tableName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "recordId": { "type": "string", "maxLength": 80 },
+        "action": { "type": "string", "enum": ["INSERT", "UPDATE", "DELETE", "IMPORT", "BACKUP", "RESTORE", "REPLICATE", "SEED", "STORE", "USER"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "storeName", "tableName", "recordId", "action", "userId", "userEmail", "summary", "ownerId", "memberIds", "createdAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Store-scoped backup log entry (Google Drive or local JSON).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destination": { "type": "string", "enum": ["google_drive", "json_snapshot"] },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sizeBytes": { "type": "number" },
+        "driveFileId": { "type": "string", "maxLength": 160 },
+        "checksumSha256": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "destination", "filename", "sizeBytes", "driveFileId", "checksumSha256", "createdByUid", "createdByEmail", "ownerId", "memberIds", "createdAt"]
+    },
+    "RevenueStore": {
+      "title": "RevenueStore",
+      "description": "Independent store unit for the Master-only Faturamento module with Matriz/Filial Própria/Franquia classification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "classification": { "type": "string", "enum": ["matriz", "filial", "franquia"] },
+        "status": { "type": "string", "enum": ["ativa", "encerrada"] },
+        "closedYear": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "sortOrder": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "classification", "status", "closedYear", "notes", "sortOrder", "ownerId", "createdAt", "updatedAt"]
+    },
+    "RevenueEntry": {
+      "title": "RevenueEntry",
+      "description": "Monthly store revenue and order counts split by iFood and Loja channels (Master-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "number" },
+        "monthNum": { "type": "number" },
+        "yearMonth": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ifoodRevenue": { "type": "number" },
+        "ifoodOrders": { "type": "number" },
+        "storeRevenue": { "type": "number" },
+        "storeOrders": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "year", "monthNum", "yearMonth", "storeId", "storeName", "ifoodRevenue", "ifoodOrders", "storeRevenue", "storeOrders", "ownerId", "updatedByEmail", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/masters/{uid}": {
+      "schema": { "$ref": "#/entities/MasterMarker" },
+      "description": "Administrador Master registry."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Administrador and Administrador Master registry."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles with role (admin_master, admin, franqueado) and assignedStoreIds."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Store units with independent databases and memberIds access control."
+    },
+    "/stores/{storeId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Store-specific ingredient categories."
+    },
+    "/stores/{storeId}/ingredients/{ingredientId}": {
+      "schema": { "$ref": "#/entities/Ingredient" },
+      "description": "Store-specific official ingredients and monthly quotations."
+    },
+    "/stores/{storeId}/pricingCostOverrides/{ingredientId}": {
+      "schema": { "$ref": "#/entities/PricingCostOverride" },
+      "description": "Store-specific unit cost overrides used in recipe CMV pricing."
+    },
+    "/stores/{storeId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Store-specific technical recipe sheets."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store-specific products with month-by-month selling prices and manual cost overrides."
+    },
+    "/stores/{storeId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Store-specific immutable activity logs."
+    },
+    "/stores/{storeId}/backupHistory/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Store-specific backup records."
+    },
+    "/revenueStores/{storeId}": {
+      "schema": { "$ref": "#/entities/RevenueStore" },
+      "description": "Master-only Faturamento store catalog."
+    },
+    "/revenueEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/RevenueEntry" },
+      "description": "Master-only monthly Faturamento entries by store and channel."
+    }
+  }
+}

@@ -1,0 +1,781 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Verified Google sessions OR Master-provisioned Email/Password sessions
+    function isAuthorizedSession() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
+    function isOwner(uid) {
+      return isAuthorizedSession() && request.auth.uid == uid;
+    }
+
+    // Bootstrapped Master strictly requires verified Google email match (immune to email spoofing)
+    function isBootstrappedMaster() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'tiago@crepelocks.com.br';
+    }
+
+    function isMaster() {
+      return isBootstrappedMaster() || (
+        isAuthorizedSession() &&
+        exists(/databases/$(database)/documents/masters/$(request.auth.uid))
+      );
+    }
+
+    function isAdminOrMaster() {
+      return isMaster() || (
+        isAuthorizedSession() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function storeExists(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId));
+    }
+
+    function isStoreMember(storeId) {
+      return isAuthorizedSession() &&
+        storeExists(storeId) &&
+        (
+          isAdminOrMaster() ||
+          request.auth.uid in get(/databases/$(database)/documents/stores/$(storeId)).data.memberIds
+        );
+    }
+
+    function isValidStoreOwnerId(storeId, oid) {
+      return storeExists(storeId) &&
+        oid == get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId;
+    }
+
+    function isValidMemberList(list) {
+      return list is list &&
+        list.size() >= 1 &&
+        list.size() <= 50 &&
+        list[0] is string &&
+        list[0].size() >= 1 &&
+        list[0].size() <= 128;
+    }
+
+    function isValidStoreIdList(list) {
+      return list is list &&
+        list.size() <= 30 &&
+        (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 128));
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isPositiveNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+    function isValidRoleMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 3, 200) &&
+        isValidString(data.grantedBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'role', 'active', 'authMethod', 'assignedStoreIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'role', 'active', 'authMethod', 'assignedStoreIds', 'workspaceOwnerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.email, 3, 200) &&
+        data.role in ['admin_master', 'admin', 'franqueado'] &&
+        data.active is bool &&
+        data.authMethod in ['google', 'password'] &&
+        isValidStoreIdList(data.assignedStoreIds) &&
+        (!('workspaceOwnerId' in data) || isValidString(data.workspaceOwnerId, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'code', 'city', 'type', 'active', 'seeded', 'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'code', 'city', 'type', 'active', 'seeded', 'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.code, 1, 32) &&
+        isValidString(data.city, 0, 100) &&
+        data.type in ['matriz', 'filial', 'franquia'] &&
+        data.active is bool &&
+        data.seeded is bool &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'name', 'description', 'alertThresholdPct', 'sortOrder',
+          'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'name', 'description', 'alertThresholdPct', 'sortOrder',
+          'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.description, 0, 300) &&
+        data.alertThresholdPct is number && data.alertThresholdPct > 0 && data.alertThresholdPct <= 500 &&
+        isNonNegativeNumber(data.sortOrder) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIngredient(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'sku', 'name', 'categoryId', 'categoryName', 'categorySortOrder',
+          'unit', 'supplier', 'packageSize', 'baseCost', 'alertThresholdPct',
+          'prices', 'active', 'sortOrder', 'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'sku', 'name', 'categoryId', 'categoryName', 'categorySortOrder',
+          'unit', 'supplier', 'packageSize', 'baseCost', 'alertThresholdPct',
+          'prices', 'active', 'sortOrder', 'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidString(data.sku, 1, 40) &&
+        isValidString(data.name, 1, 140) &&
+        isValidId(data.categoryId) &&
+        isValidString(data.categoryName, 1, 100) &&
+        isNonNegativeNumber(data.categorySortOrder) &&
+        isValidString(data.unit, 1, 20) &&
+        isValidString(data.supplier, 0, 140) &&
+        isPositiveNumber(data.packageSize) &&
+        (data.baseCost == null || isPositiveNumber(data.baseCost)) &&
+        data.alertThresholdPct is number && data.alertThresholdPct > 0 && data.alertThresholdPct <= 500 &&
+        data.prices is map && data.prices.size() <= 36 &&
+        data.active is bool &&
+        isNonNegativeNumber(data.sortOrder) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPricingCostOverride(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'ingredientId', 'unitPrice', 'ownerId', 'memberIds', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'ingredientId', 'unitPrice', 'ownerId', 'memberIds', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidId(data.ingredientId) &&
+        data.id == data.ingredientId &&
+        isPositiveNumber(data.unitPrice) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRecipe(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'name', 'category', 'yieldPortions', 'prepMinutes',
+          'laborOverhead', 'notes', 'items', 'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'name', 'category', 'subcategory', 'sortOrder',
+          'yieldPortions', 'prepMinutes', 'laborOverhead', 'notes', 'items',
+          'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidString(data.name, 1, 160) &&
+        isValidString(data.category, 1, 80) &&
+        (!('subcategory' in data) || isValidString(data.subcategory, 0, 80)) &&
+        (!('sortOrder' in data) || isNonNegativeNumber(data.sortOrder)) &&
+        isPositiveNumber(data.yieldPortions) &&
+        isNonNegativeNumber(data.prepMinutes) &&
+        isNonNegativeNumber(data.laborOverhead) &&
+        isValidString(data.notes, 0, 500) &&
+        data.items is list && data.items.size() <= 30 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'sku', 'name', 'recipeId', 'sellingPrice', 'packagingCost',
+          'targetMarginPct', 'monthlyVolume', 'monthlyPrices', 'monthlyManualCosts',
+          'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'sku', 'name', 'category', 'subcategory', 'sortOrder',
+          'recipeId', 'sellingPrice', 'packagingCost', 'targetMarginPct',
+          'monthlyVolume', 'monthlyPrices', 'monthlyManualCosts',
+          'ownerId', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidString(data.sku, 1, 40) &&
+        isValidString(data.name, 1, 160) &&
+        (!('category' in data) || isValidString(data.category, 1, 80)) &&
+        (!('subcategory' in data) || isValidString(data.subcategory, 0, 80)) &&
+        (!('sortOrder' in data) || isNonNegativeNumber(data.sortOrder)) &&
+        (data.recipeId == null || isValidId(data.recipeId)) &&
+        isNonNegativeNumber(data.sellingPrice) &&
+        isNonNegativeNumber(data.packagingCost) &&
+        data.targetMarginPct is number && data.targetMarginPct > 0 && data.targetMarginPct < 100 &&
+        isNonNegativeNumber(data.monthlyVolume) &&
+        data.monthlyPrices is map && data.monthlyPrices.size() <= 36 &&
+        data.monthlyManualCosts is map && data.monthlyManualCosts.size() <= 36 &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'storeName', 'tableName', 'recordId', 'action',
+          'userId', 'userEmail', 'summary', 'ownerId', 'memberIds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'storeName', 'tableName', 'recordId', 'action',
+          'userId', 'userEmail', 'summary', 'ownerId', 'memberIds', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        isValidString(data.storeName, 1, 120) &&
+        isValidString(data.tableName, 1, 60) &&
+        (data.recordId == null || isValidString(data.recordId, 0, 80)) &&
+        data.action in ['INSERT', 'UPDATE', 'DELETE', 'IMPORT', 'BACKUP', 'RESTORE', 'REPLICATE', 'SEED', 'STORE', 'USER'] &&
+        isValidId(data.userId) &&
+        isValidString(data.userEmail, 3, 200) &&
+        isValidString(data.summary, 1, 600) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'destination', 'filename', 'sizeBytes', 'driveFileId',
+          'checksumSha256', 'createdByUid', 'createdByEmail',
+          'ownerId', 'memberIds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'destination', 'filename', 'sizeBytes', 'driveFileId',
+          'checksumSha256', 'createdByUid', 'createdByEmail',
+          'ownerId', 'memberIds', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.storeId) &&
+        data.destination in ['google_drive', 'json_snapshot'] &&
+        isValidString(data.filename, 1, 160) &&
+        isNonNegativeNumber(data.sizeBytes) &&
+        (data.driveFileId == null || isValidString(data.driveFileId, 0, 160)) &&
+        isValidString(data.checksumSha256, 0, 128) &&
+        isValidId(data.createdByUid) &&
+        isValidString(data.createdByEmail, 3, 200) &&
+        isValidId(data.ownerId) &&
+        isValidMemberList(data.memberIds) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRevenueStore(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'classification', 'status', 'closedYear', 'notes',
+          'sortOrder', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'classification', 'status', 'closedYear', 'notes',
+          'sortOrder', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 1, 80) &&
+        data.classification in ['matriz', 'filial', 'franquia'] &&
+        data.status in ['ativa', 'encerrada'] &&
+        (data.closedYear == null || (data.closedYear is number && data.closedYear >= 2000 && data.closedYear <= 2100)) &&
+        isValidString(data.notes, 0, 240) &&
+        isNonNegativeNumber(data.sortOrder) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRevenueEntry(data) {
+      return data.keys().hasAll([
+          'id', 'year', 'monthNum', 'yearMonth', 'storeId', 'storeName',
+          'ifoodRevenue', 'ifoodOrders', 'storeRevenue', 'storeOrders',
+          'ownerId', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'year', 'monthNum', 'yearMonth', 'storeId', 'storeName',
+          'ifoodRevenue', 'ifoodOrders', 'storeRevenue', 'storeOrders',
+          'ownerId', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.year is number && data.year >= 2000 && data.year <= 2100 &&
+        data.monthNum is number && data.monthNum >= 1 && data.monthNum <= 12 &&
+        isValidString(data.yearMonth, 7, 7) && data.yearMonth.matches('^\\d{4}-\\d{2}$') &&
+        isValidId(data.storeId) &&
+        isValidString(data.storeName, 1, 80) &&
+        isNonNegativeNumber(data.ifoodRevenue) &&
+        isNonNegativeNumber(data.ifoodOrders) &&
+        isNonNegativeNumber(data.storeRevenue) &&
+        isNonNegativeNumber(data.storeOrders) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.updatedByEmail, 3, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ==================== 1. ROLE REGISTRIES (MASTER-MANAGED) ====================
+    match /masters/{uid} {
+      allow get: if isValidId(uid) && isAuthorizedSession() && (request.auth.uid == uid || isMaster());
+      allow list: if isAuthorizedSession() && (resource.data.uid == request.auth.uid || isMaster());
+      allow create: if isValidId(uid) && isAuthorizedSession() && isValidRoleMarker(incoming()) &&
+        incoming().uid == uid &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isMaster();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isMaster() && uid != request.auth.uid;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAuthorizedSession() && (request.auth.uid == uid || isAdminOrMaster());
+      allow list: if isAuthorizedSession() && (resource.data.uid == request.auth.uid || isMaster());
+      allow create: if isValidId(uid) && isAuthorizedSession() && isValidRoleMarker(incoming()) &&
+        incoming().uid == uid &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isMaster();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isMaster() && uid != request.auth.uid;
+    }
+
+    // ==================== 2. USER PROFILES (PII ISOLATED, MASTER-PROVISIONED) ====================
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isAuthorizedSession() && (request.auth.uid == uid || isMaster());
+      allow list: if isAuthorizedSession() && (
+        resource.data.uid == request.auth.uid ||
+        resource.data.workspaceOwnerId == request.auth.uid ||
+        isMaster()
+      );
+      allow create: if isValidId(uid) && isAuthorizedSession() && isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isBootstrappedMaster() && request.auth.uid == uid && incoming().email == request.auth.token.email && incoming().role == 'admin_master') ||
+          isMaster()
+        );
+      allow update: if isValidId(uid) && isAuthorizedSession() && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'authMethod', 'assignedStoreIds', 'workspaceOwnerId', 'updatedAt'])) ||
+          (isOwner(uid) && incoming().role == existing().role && incoming().active == existing().active &&
+            incoming().assignedStoreIds == existing().assignedStoreIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isMaster() && uid != request.auth.uid;
+    }
+
+    // ==================== 3. STORES & ISOLATED SUBCOLLECTIONS ====================
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && isAuthorizedSession() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.uid in existing().memberIds ||
+        isAdminOrMaster()
+      );
+      allow list: if isAuthorizedSession() && (
+        resource.data.ownerId == request.auth.uid ||
+        request.auth.uid in resource.data.memberIds ||
+        isBootstrappedMaster()
+      );
+      allow create: if isValidId(storeId) && isAuthorizedSession() && isValidStore(incoming()) &&
+        incoming().id == storeId &&
+        incoming().ownerId == request.auth.uid &&
+        request.auth.uid in incoming().memberIds &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isMaster();
+      allow update: if isValidId(storeId) && isAuthorizedSession() && isValidStore(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isMaster() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'city', 'type', 'active', 'seeded', 'memberIds', 'updatedAt']);
+      allow delete: if isValidId(storeId) && isMaster();
+
+      // 3a. Store Categories
+      match /categories/{categoryId} {
+        allow get: if isValidId(storeId) && isValidId(categoryId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(categoryId) && isAuthorizedSession() && isValidCategory(incoming()) &&
+          incoming().id == categoryId &&
+          incoming().storeId == storeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(categoryId) && isAuthorizedSession() && isValidCategory(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'sortOrder', 'alertThresholdPct', 'memberIds', 'updatedAt'])) ||
+            (isStoreMember(storeId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'sortOrder', 'alertThresholdPct', 'updatedAt']))
+          );
+        allow delete: if isValidId(storeId) && isValidId(categoryId) && isStoreMember(storeId);
+      }
+
+      // 3b. Store Ingredients
+      match /ingredients/{ingredientId} {
+        allow get: if isValidId(storeId) && isValidId(ingredientId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(ingredientId) && isAuthorizedSession() && isValidIngredient(incoming()) &&
+          incoming().id == ingredientId &&
+          incoming().storeId == storeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(ingredientId) && isAuthorizedSession() && isValidIngredient(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sku', 'categoryId', 'categoryName', 'categorySortOrder', 'unit',
+              'supplier', 'packageSize', 'baseCost', 'alertThresholdPct', 'prices',
+              'active', 'sortOrder', 'memberIds', 'updatedAt'
+            ])) ||
+            (isStoreMember(storeId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sku', 'categoryId', 'categoryName', 'categorySortOrder', 'unit',
+              'supplier', 'packageSize', 'baseCost', 'alertThresholdPct', 'prices',
+              'active', 'sortOrder', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(storeId) && isValidId(ingredientId) && isStoreMember(storeId);
+      }
+
+      // 3c. Store Ingredient Pricing Cost Overrides
+      match /pricingCostOverrides/{ingredientId} {
+        allow get: if isValidId(storeId) && isValidId(ingredientId) && isStoreMember(storeId);
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isAdminOrMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(ingredientId) &&
+          isAuthorizedSession() && isValidPricingCostOverride(incoming()) &&
+          incoming().id == ingredientId &&
+          incoming().storeId == storeId &&
+          incoming().ingredientId == ingredientId &&
+          incoming().updatedAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(ingredientId) &&
+          isAuthorizedSession() && isValidPricingCostOverride(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ingredientId == existing().ingredientId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly(['unitPrice', 'memberIds', 'updatedAt'])) ||
+            (isStoreMember(storeId) && incoming().diff(existing()).affectedKeys().hasOnly(['unitPrice', 'updatedAt']))
+          );
+        allow delete: if isValidId(storeId) && isValidId(ingredientId) && isStoreMember(storeId);
+      }
+
+      // 3d. Store Recipes
+      match /recipes/{recipeId} {
+        allow get: if isValidId(storeId) && isValidId(recipeId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(recipeId) && isAuthorizedSession() && isValidRecipe(incoming()) &&
+          incoming().id == recipeId &&
+          incoming().storeId == storeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(recipeId) && isAuthorizedSession() && isValidRecipe(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'subcategory', 'sortOrder', 'yieldPortions', 'prepMinutes',
+              'laborOverhead', 'notes', 'items', 'memberIds', 'updatedAt'
+            ])) ||
+            (isStoreMember(storeId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'subcategory', 'sortOrder', 'yieldPortions', 'prepMinutes',
+              'laborOverhead', 'notes', 'items', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(storeId) && isValidId(recipeId) && isStoreMember(storeId);
+      }
+
+      // 3d. Store Products (Month-by-Month Cost & Selling Price CMV Projections)
+      match /products/{productId} {
+        allow get: if isValidId(storeId) && isValidId(productId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(productId) && isAuthorizedSession() && isValidProduct(incoming()) &&
+          incoming().id == productId &&
+          incoming().storeId == storeId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(productId) && isAuthorizedSession() && isValidProduct(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sku', 'category', 'subcategory', 'sortOrder', 'recipeId',
+              'sellingPrice', 'packagingCost', 'targetMarginPct',
+              'monthlyVolume', 'monthlyPrices', 'monthlyManualCosts', 'memberIds', 'updatedAt'
+            ])) ||
+            (isStoreMember(storeId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'sku', 'category', 'subcategory', 'sortOrder', 'recipeId',
+              'sellingPrice', 'packagingCost', 'targetMarginPct',
+              'monthlyVolume', 'monthlyPrices', 'monthlyManualCosts', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(storeId) && isValidId(productId) && isStoreMember(storeId);
+      }
+
+      // 3e. Store Immutable Activity Logs
+      match /auditLogs/{logId} {
+        allow get: if isValidId(storeId) && isValidId(logId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(logId) && isAuthorizedSession() && isValidAuditLog(incoming()) &&
+          incoming().id == logId &&
+          incoming().storeId == storeId &&
+          incoming().userId == request.auth.uid &&
+          incoming().userEmail == request.auth.token.email &&
+          incoming().createdAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if false;
+        allow delete: if isValidId(storeId) && isValidId(logId) && isMaster();
+      }
+
+      // 3f. Store Backup History
+      match /backupHistory/{backupId} {
+        allow get: if isValidId(storeId) && isValidId(backupId) && isAuthorizedSession() && (
+          existing().ownerId == request.auth.uid ||
+          request.auth.uid in existing().memberIds ||
+          isAdminOrMaster()
+        );
+        allow list: if isValidId(storeId) && isAuthorizedSession() && (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds ||
+          isBootstrappedMaster()
+        );
+        allow create: if isValidId(storeId) && isValidId(backupId) && isAuthorizedSession() && isValidBackupRecord(incoming()) &&
+          incoming().id == backupId &&
+          incoming().storeId == storeId &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdByEmail == request.auth.token.email &&
+          incoming().createdAt == request.time &&
+          isValidStoreOwnerId(storeId, incoming().ownerId) &&
+          request.auth.uid in incoming().memberIds &&
+          isStoreMember(storeId);
+        allow update: if isValidId(storeId) && isValidId(backupId) && isAuthorizedSession() && isValidBackupRecord(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().storeId == existing().storeId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          isMaster() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberIds']);
+        allow delete: if isValidId(storeId) && isValidId(backupId) && isMaster();
+      }
+    }
+
+    // ==================== 4. LEGACY TOP-LEVEL COLLECTIONS (MASTER MIGRATION READ-ONLY) ====================
+    match /workspaceMeta/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedMaster();
+      allow list: if isBootstrappedMaster() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /categories/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedMaster();
+      allow list: if isBootstrappedMaster() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ingredients/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedMaster();
+      allow list: if isBootstrappedMaster() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /recipes/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedMaster();
+      allow list: if isBootstrappedMaster() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /products/{docId} {
+      allow get: if isValidId(docId) && isBootstrappedMaster();
+      allow list: if isBootstrappedMaster() && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // ==================== 5. FATURAMENTO MODULE (MASTER-ONLY) ====================
+    match /revenueStores/{storeId} {
+      allow get: if isValidId(storeId) && isMaster();
+      allow list: if isMaster();
+      allow create: if isValidId(storeId) && isMaster() && isValidRevenueStore(incoming()) &&
+        incoming().id == storeId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(storeId) && isMaster() && isValidRevenueStore(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'classification', 'status', 'closedYear', 'notes', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isValidId(storeId) && isMaster();
+    }
+
+    match /revenueEntries/{entryId} {
+      allow get: if isValidId(entryId) && isMaster();
+      allow list: if isMaster();
+      allow create: if isValidId(entryId) && isMaster() && isValidRevenueEntry(incoming()) &&
+        incoming().id == entryId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId) && isMaster() && isValidRevenueEntry(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().year == existing().year &&
+        incoming().monthNum == existing().monthNum &&
+        incoming().yearMonth == existing().yearMonth &&
+        incoming().storeId == existing().storeId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeName', 'ifoodRevenue', 'ifoodOrders', 'storeRevenue', 'storeOrders', 'updatedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isValidId(entryId) && isMaster();
+    }
+  }
+}
