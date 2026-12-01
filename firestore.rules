@@ -37,10 +37,9 @@ service cloud.firestore {
       return isAuthorizedSession() && request.auth.uid == uid;
     }
 
-    // Bootstrapped Master strictly requires verified Google email match (immune to email spoofing)
+    // Bootstrapped Master: verified Google session or Console-created Email/Password for owner email
     function isBootstrappedMaster() {
-      return isSignedIn() &&
-        request.auth.token.email_verified == true &&
+      return isAuthorizedSession() &&
         request.auth.token.email == 'tiago@crepelocks.com.br';
     }
 

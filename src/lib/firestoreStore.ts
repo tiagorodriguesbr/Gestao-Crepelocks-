@@ -354,8 +354,12 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
   const uid = firebaseUser.uid;
   const email = (firebaseUser.email || '').trim().toLowerCase();
   const displayName = (firebaseUser.displayName || email.split('@')[0] || 'Usuário').slice(0, 120);
+  const isPasswordProvider = firebaseUser.providerData.some((p) => p.providerId === 'password');
+  const isGoogleProvider = firebaseUser.providerData.some((p) => p.providerId === 'google.com');
   const isBootstrapped =
-    email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() && firebaseUser.emailVerified === true;
+    email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+    (firebaseUser.emailVerified === true || isPasswordProvider);
+  const detectedAuthMethod: AuthMethod = isGoogleProvider ? 'google' : 'password';
 
   const userRef = doc(db, 'users', uid);
 
@@ -377,7 +381,7 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
           email: getSessionEmail(email),
           role: 'admin_master',
           active: true,
-          authMethod: 'google',
+          authMethod: detectedAuthMethod,
           assignedStoreIds: ['matriz'],
           workspaceOwnerId: uid,
           createdAt: serverTimestamp(),
@@ -389,7 +393,7 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
           email: getSessionEmail(email),
           role: 'admin_master',
           active: true,
-          authMethod: 'google',
+          authMethod: detectedAuthMethod,
           assignedStoreIds: ['matriz'],
           workspaceOwnerId: uid,
           photoURL: firebaseUser.photoURL,
@@ -404,7 +408,7 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
         if (d.role !== 'admin_master' || !d.authMethod || !Array.isArray(d.assignedStoreIds)) {
           await updateDoc(userRef, {
             role: 'admin_master',
-            authMethod: 'google',
+            authMethod: (d.authMethod as AuthMethod) || detectedAuthMethod,
             assignedStoreIds: existingStores,
             workspaceOwnerId: uid,
             updatedAt: serverTimestamp(),
@@ -416,7 +420,7 @@ export async function ensureUserAndBootstrapStores(firebaseUser: User): Promise<
           email: String(d.email || getSessionEmail(email)),
           role: 'admin_master',
           active: d.active !== false,
-          authMethod: (d.authMethod as AuthMethod) || 'google',
+          authMethod: (d.authMethod as AuthMethod) || detectedAuthMethod,
           assignedStoreIds: existingStores,
           workspaceOwnerId: String(d.workspaceOwnerId || uid),
           photoURL: firebaseUser.photoURL,
