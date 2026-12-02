@@ -60,12 +60,17 @@ export interface RevenueKpis {
   totalRevenue: number;
   totalOrders: number;
   avgTicket: number;
+  overallAvgTicket: number;
   ifoodRevenue: number;
   ifoodOrders: number;
+  ifoodAvgTicket: number;
   storeRevenue: number;
   storeOrders: number;
+  storeAvgTicket: number;
   ifoodSharePct: number;
   storeSharePct: number;
+  ifoodOrderSharePct: number;
+  storeOrderSharePct: number;
   entriesCount: number;
 }
 
@@ -76,30 +81,58 @@ export interface MonthlyConsolidatedPoint {
   monthLabel: string;
   ifoodRevenue: number;
   ifoodOrders: number;
+  ifoodAvgTicket: number;
   storeRevenue: number;
   storeOrders: number;
+  storeAvgTicket: number;
   totalRevenue: number;
   totalOrders: number;
+  overallAvgTicket: number;
   filteredRevenue: number;
   filteredOrders: number;
   avgTicket: number;
   ifoodSharePct: number;
+  ifoodOrderSharePct: number;
 }
 
 export interface StorePerformanceRow {
   store: FsRevenueStoreDoc;
   ifoodRevenue: number;
   ifoodOrders: number;
+  ifoodAvgTicket: number;
   storeRevenue: number;
   storeOrders: number;
+  storeAvgTicket: number;
   totalRevenue: number;
   totalOrders: number;
+  overallAvgTicket: number;
   filteredRevenue: number;
   filteredOrders: number;
   avgTicket: number;
   ifoodSharePct: number;
   shareOfNetworkPct: number;
+  ordersShareOfNetworkPct: number;
   monthsWithData: number;
+}
+
+export interface ClassificationSummaryRow {
+  classification: RevenueStoreClassification;
+  label: string;
+  storesCount: number;
+  ifoodRevenue: number;
+  ifoodOrders: number;
+  ifoodAvgTicket: number;
+  storeRevenue: number;
+  storeOrders: number;
+  storeAvgTicket: number;
+  totalRevenue: number;
+  totalOrders: number;
+  overallAvgTicket: number;
+  filteredRevenue: number;
+  filteredOrders: number;
+  avgTicket: number;
+  ifoodSharePct: number;
+  shareOfNetworkPct: number;
 }
 
 export interface MatrixCellStat {
@@ -127,6 +160,7 @@ export interface RevenueAnalyticsPayload {
   kpis: RevenueKpis;
   monthlyConsolidated: MonthlyConsolidatedPoint[];
   byStore: StorePerformanceRow[];
+  byClassification: ClassificationSummaryRow[];
   multiStoreMonthly: Array<Record<string, number | string>>;
   yoyComparison: Array<Record<string, number | string>>;
   matrix: {
@@ -135,6 +169,10 @@ export interface RevenueAnalyticsPayload {
     totals: {
       cells: Record<string, MatrixCellStat>;
       networkTotal: MatrixCellStat;
+      monthlyAverage: {
+        cells: Record<string, MatrixCellStat>;
+        networkTotal: MatrixCellStat;
+      };
     };
   };
 }
@@ -236,6 +274,7 @@ export function computeRevenueAnalytics(
   }
 
   const grandTotalRevenue = ifoodRevenue + storeRevenue;
+  const grandTotalOrders = ifoodOrders + storeOrders;
   const filteredRevenue =
     filters.channel === 'ifood'
       ? ifoodRevenue
@@ -247,18 +286,23 @@ export function computeRevenueAnalytics(
       ? ifoodOrders
       : filters.channel === 'loja'
         ? storeOrders
-        : ifoodOrders + storeOrders;
+        : grandTotalOrders;
 
   const kpis: RevenueKpis = {
     totalRevenue: filteredRevenue,
     totalOrders: filteredOrders,
     avgTicket: calcTicket(filteredRevenue, filteredOrders),
+    overallAvgTicket: calcTicket(grandTotalRevenue, grandTotalOrders),
     ifoodRevenue,
     ifoodOrders,
+    ifoodAvgTicket: calcTicket(ifoodRevenue, ifoodOrders),
     storeRevenue,
     storeOrders,
+    storeAvgTicket: calcTicket(storeRevenue, storeOrders),
     ifoodSharePct: grandTotalRevenue > 0 ? (ifoodRevenue / grandTotalRevenue) * 100 : 0,
     storeSharePct: grandTotalRevenue > 0 ? (storeRevenue / grandTotalRevenue) * 100 : 0,
+    ifoodOrderSharePct: grandTotalOrders > 0 ? (ifoodOrders / grandTotalOrders) * 100 : 0,
+    storeOrderSharePct: grandTotalOrders > 0 ? (storeOrders / grandTotalOrders) * 100 : 0,
     entriesCount: filteredEntries.length,
   };
 
@@ -346,14 +390,18 @@ export function computeRevenueAnalytics(
       monthLabel: p.monthLabel,
       ifoodRevenue: b.ifoodRevenue,
       ifoodOrders: b.ifoodOrders,
+      ifoodAvgTicket: Number(calcTicket(b.ifoodRevenue, b.ifoodOrders).toFixed(2)),
       storeRevenue: b.storeRevenue,
       storeOrders: b.storeOrders,
+      storeAvgTicket: Number(calcTicket(b.storeRevenue, b.storeOrders).toFixed(2)),
       totalRevenue: totRev,
       totalOrders: totOrd,
+      overallAvgTicket: Number(calcTicket(totRev, totOrd).toFixed(2)),
       filteredRevenue: filtRev,
       filteredOrders: filtOrd,
-      avgTicket: calcTicket(filtRev, filtOrd),
+      avgTicket: Number(calcTicket(filtRev, filtOrd).toFixed(2)),
       ifoodSharePct: totRev > 0 ? (b.ifoodRevenue / totRev) * 100 : 0,
+      ifoodOrderSharePct: totOrd > 0 ? (b.ifoodOrders / totOrd) * 100 : 0,
     };
   });
 
@@ -413,19 +461,68 @@ export function computeRevenueAnalytics(
         store: s,
         ifoodRevenue: acc.ifoodRevenue,
         ifoodOrders: acc.ifoodOrders,
+        ifoodAvgTicket: Number(calcTicket(acc.ifoodRevenue, acc.ifoodOrders).toFixed(2)),
         storeRevenue: acc.storeRevenue,
         storeOrders: acc.storeOrders,
+        storeAvgTicket: Number(calcTicket(acc.storeRevenue, acc.storeOrders).toFixed(2)),
         totalRevenue: totRev,
         totalOrders: totOrd,
+        overallAvgTicket: Number(calcTicket(totRev, totOrd).toFixed(2)),
         filteredRevenue: filtRev,
         filteredOrders: filtOrd,
-        avgTicket: calcTicket(filtRev, filtOrd),
+        avgTicket: Number(calcTicket(filtRev, filtOrd).toFixed(2)),
         ifoodSharePct: totRev > 0 ? (acc.ifoodRevenue / totRev) * 100 : 0,
         shareOfNetworkPct: filteredRevenue > 0 ? (filtRev / filteredRevenue) * 100 : 0,
+        ordersShareOfNetworkPct: filteredOrders > 0 ? (filtOrd / filteredOrders) * 100 : 0,
         monthsWithData: acc.monthsSet.size,
       };
     })
     .sort((a, b) => b.filteredRevenue - a.filteredRevenue);
+
+  const CLASSIFICATION_ORDER: Array<{ key: RevenueStoreClassification; label: string }> = [
+    { key: 'matriz', label: 'Matriz' },
+    { key: 'filial', label: 'Filial Própria' },
+    { key: 'franquia', label: 'Franquia' },
+  ];
+
+  const byClassification: ClassificationSummaryRow[] = CLASSIFICATION_ORDER.map((cls) => {
+    const groupRows = byStore.filter((r) => r.store.classification === cls.key);
+    let cIfoodRev = 0;
+    let cIfoodOrd = 0;
+    let cStoreRev = 0;
+    let cStoreOrd = 0;
+    let cFiltRev = 0;
+    let cFiltOrd = 0;
+    for (const r of groupRows) {
+      cIfoodRev += r.ifoodRevenue;
+      cIfoodOrd += r.ifoodOrders;
+      cStoreRev += r.storeRevenue;
+      cStoreOrd += r.storeOrders;
+      cFiltRev += r.filteredRevenue;
+      cFiltOrd += r.filteredOrders;
+    }
+    const cTotRev = cIfoodRev + cStoreRev;
+    const cTotOrd = cIfoodOrd + cStoreOrd;
+    return {
+      classification: cls.key,
+      label: cls.label,
+      storesCount: groupRows.length,
+      ifoodRevenue: cIfoodRev,
+      ifoodOrders: cIfoodOrd,
+      ifoodAvgTicket: Number(calcTicket(cIfoodRev, cIfoodOrd).toFixed(2)),
+      storeRevenue: cStoreRev,
+      storeOrders: cStoreOrd,
+      storeAvgTicket: Number(calcTicket(cStoreRev, cStoreOrd).toFixed(2)),
+      totalRevenue: cTotRev,
+      totalOrders: cTotOrd,
+      overallAvgTicket: Number(calcTicket(cTotRev, cTotOrd).toFixed(2)),
+      filteredRevenue: cFiltRev,
+      filteredOrders: cFiltOrd,
+      avgTicket: Number(calcTicket(cFiltRev, cFiltOrd).toFixed(2)),
+      ifoodSharePct: cTotRev > 0 ? (cIfoodRev / cTotRev) * 100 : 0,
+      shareOfNetworkPct: filteredRevenue > 0 ? (cFiltRev / filteredRevenue) * 100 : 0,
+    };
+  }).filter((row) => row.storesCount > 0);
 
   // Multi-Store Monthly Matrix & Chart Series keyed by (yearMonth, storeId)
   const cellAccum = new Map<string, { revenue: number; orders: number }>();
@@ -511,12 +608,21 @@ export function computeRevenueAnalytics(
   }
 
   const totalCells: Record<string, MatrixCellStat> = {};
+  const avgCells: Record<string, MatrixCellStat> = {};
+  const divisor = matrixRows.length > 0 ? matrixRows.length : 1;
+
   for (const s of activeStores) {
     const tot = storeTotals[s.id];
+    const weightedTicket = Number(calcTicket(tot.revenue, tot.orders).toFixed(2));
     totalCells[s.id] = {
       revenue: Number(tot.revenue.toFixed(2)),
       orders: tot.orders,
-      ticket: Number(calcTicket(tot.revenue, tot.orders).toFixed(2)),
+      ticket: weightedTicket,
+    };
+    avgCells[s.id] = {
+      revenue: Number((tot.revenue / divisor).toFixed(2)),
+      orders: Math.round(tot.orders / divisor),
+      ticket: weightedTicket,
     };
   }
 
@@ -549,6 +655,8 @@ export function computeRevenueAnalytics(
     yoyComparison.push(pt);
   }
 
+  const grandWeightedTicket = Number(calcTicket(grandMatrixRev, grandMatrixOrd).toFixed(2));
+
   return {
     availableYears,
     effectiveYears,
@@ -559,6 +667,7 @@ export function computeRevenueAnalytics(
     kpis,
     monthlyConsolidated,
     byStore,
+    byClassification,
     multiStoreMonthly,
     yoyComparison,
     matrix: {
@@ -569,7 +678,15 @@ export function computeRevenueAnalytics(
         networkTotal: {
           revenue: Number(grandMatrixRev.toFixed(2)),
           orders: grandMatrixOrd,
-          ticket: Number(calcTicket(grandMatrixRev, grandMatrixOrd).toFixed(2)),
+          ticket: grandWeightedTicket,
+        },
+        monthlyAverage: {
+          cells: avgCells,
+          networkTotal: {
+            revenue: Number((grandMatrixRev / divisor).toFixed(2)),
+            orders: Math.round(grandMatrixOrd / divisor),
+            ticket: grandWeightedTicket,
+          },
         },
       },
     },
@@ -929,7 +1046,55 @@ export function exportRevenueWorkbook(params: {
   ];
   XLSX.utils.book_append_sheet(wb, wsMatrix, 'Matriz_Geral');
 
-  // Sheet 2: Resumo por Loja
+  // Sheet 2: Consolidado Mensal da Rede (com totais)
+  const monthlyAoA: Array<Array<string | number>> = [
+    [
+      'Mês / Ano',
+      'Fat. iFood',
+      'Ped. iFood',
+      'TM iFood',
+      'Fat. Loja',
+      'Ped. Loja',
+      'TM Loja',
+      'Fat. Total',
+      'Pedidos Total',
+      'TM Geral',
+      'Share iFood (%)',
+    ],
+  ];
+  for (const row of params.analytics.monthlyConsolidated) {
+    monthlyAoA.push([
+      row.monthLabel,
+      Number(row.ifoodRevenue.toFixed(2)),
+      row.ifoodOrders,
+      row.ifoodAvgTicket,
+      Number(row.storeRevenue.toFixed(2)),
+      row.storeOrders,
+      row.storeAvgTicket,
+      Number(row.totalRevenue.toFixed(2)),
+      row.totalOrders,
+      row.overallAvgTicket,
+      Number(row.ifoodSharePct.toFixed(1)),
+    ]);
+  }
+  const k = params.analytics.kpis;
+  monthlyAoA.push([
+    'TOTAL DO PERÍODO',
+    Number(k.ifoodRevenue.toFixed(2)),
+    k.ifoodOrders,
+    Number(k.ifoodAvgTicket.toFixed(2)),
+    Number(k.storeRevenue.toFixed(2)),
+    k.storeOrders,
+    Number(k.storeAvgTicket.toFixed(2)),
+    Number((k.ifoodRevenue + k.storeRevenue).toFixed(2)),
+    k.ifoodOrders + k.storeOrders,
+    Number(k.overallAvgTicket.toFixed(2)),
+    Number(k.ifoodSharePct.toFixed(1)),
+  ]);
+  const wsMonthly = XLSX.utils.aoa_to_sheet(monthlyAoA);
+  XLSX.utils.book_append_sheet(wb, wsMonthly, 'Consolidado_Mensal');
+
+  // Sheet 3: Resumo por Loja (com totais)
   const storeRows = params.analytics.byStore.map((r) => ({
     Loja: r.store.name,
     Classificacao:
@@ -941,17 +1106,36 @@ export function exportRevenueWorkbook(params: {
     Status: r.store.status === 'ativa' ? 'Ativa' : 'Encerrada',
     Faturamento_iFood: Number(r.ifoodRevenue.toFixed(2)),
     Pedidos_iFood: r.ifoodOrders,
+    TM_iFood: r.ifoodAvgTicket,
     Faturamento_Loja: Number(r.storeRevenue.toFixed(2)),
     Pedidos_Loja: r.storeOrders,
+    TM_Loja: r.storeAvgTicket,
     Faturamento_Total: Number(r.totalRevenue.toFixed(2)),
     Pedidos_Total: r.totalOrders,
-    Ticket_Medio: Number(r.avgTicket.toFixed(2)),
+    Ticket_Medio_Geral: r.overallAvgTicket,
     Share_iFood_Pct: Number(r.ifoodSharePct.toFixed(2)),
+    Participacao_Rede_Pct: Number(r.shareOfNetworkPct.toFixed(2)),
   }));
+  storeRows.push({
+    Loja: 'TOTAL DA REDE',
+    Classificacao: '—',
+    Status: '—',
+    Faturamento_iFood: Number(k.ifoodRevenue.toFixed(2)),
+    Pedidos_iFood: k.ifoodOrders,
+    TM_iFood: Number(k.ifoodAvgTicket.toFixed(2)),
+    Faturamento_Loja: Number(k.storeRevenue.toFixed(2)),
+    Pedidos_Loja: k.storeOrders,
+    TM_Loja: Number(k.storeAvgTicket.toFixed(2)),
+    Faturamento_Total: Number((k.ifoodRevenue + k.storeRevenue).toFixed(2)),
+    Pedidos_Total: k.ifoodOrders + k.storeOrders,
+    Ticket_Medio_Geral: Number(k.overallAvgTicket.toFixed(2)),
+    Share_iFood_Pct: Number(k.ifoodSharePct.toFixed(2)),
+    Participacao_Rede_Pct: 100,
+  });
   const wsStores = XLSX.utils.json_to_sheet(storeRows);
   XLSX.utils.book_append_sheet(wb, wsStores, 'Desempenho_Lojas');
 
-  // Sheet 3: Base de Faturamento
+  // Sheet 4: Base de Faturamento
   const storeById = new Map(params.stores.map((s) => [s.id, s]));
   const baseRows = [...params.entries]
     .sort((a, b) =>
@@ -975,8 +1159,10 @@ export function exportRevenueWorkbook(params: {
         Status_Loja: st?.status === 'encerrada' ? 'Encerrada' : 'Ativa',
         Faturamento_iFood: Number(e.ifoodRevenue.toFixed(2)),
         Pedidos_iFood: e.ifoodOrders,
+        TM_iFood: Number(calcTicket(e.ifoodRevenue, e.ifoodOrders).toFixed(2)),
         Faturamento_Loja: Number(e.storeRevenue.toFixed(2)),
         Pedidos_Loja: e.storeOrders,
+        TM_Loja: Number(calcTicket(e.storeRevenue, e.storeOrders).toFixed(2)),
         Faturamento_Total: Number(totRev.toFixed(2)),
         Pedidos_Total: totOrd,
         Ticket_Medio: Number(calcTicket(totRev, totOrd).toFixed(2)),

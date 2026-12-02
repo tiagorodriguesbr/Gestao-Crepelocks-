@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   Filter,
+  Layers,
   LayoutDashboard,
   Pencil,
   Plus,
@@ -30,7 +31,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatCurrencyBRL } from '../lib/api';
 import {
   REVENUE_MONTH_LABELS,
   STORE_CHART_COLORS,
@@ -73,7 +73,7 @@ interface RevenueViewProps {
   onNotify: (msg: string, tone?: 'info' | 'warn' | 'error') => void;
 }
 
-type RevenueSubTab = 'dashboard' | 'charts' | 'matrix' | 'base';
+type RevenueSubTab = 'dashboard' | 'charts' | 'channels' | 'matrix' | 'base';
 
 interface ConfirmState {
   title: string;
@@ -93,11 +93,24 @@ const CHANNEL_OPTIONS: Array<{ id: RevenueChannel; label: string }> = [
 const METRIC_OPTIONS: Array<{ id: RevenueMatrixMetric; label: string }> = [
   { id: 'revenue', label: 'Faturamento (R$)' },
   { id: 'orders', label: 'Pedidos' },
-  { id: 'ticket', label: 'Ticket Médio (R$)' },
+  { id: 'ticket', label: 'Ticket Médio (TM)' },
 ];
+
+function formatRevenueBRL(n: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(n) ? n : 0);
+}
 
 function formatInt(n: number): string {
   return Math.round(n).toLocaleString('pt-BR');
+}
+
+function formatPct(n: number): string {
+  return `${(Number.isFinite(n) ? n : 0).toFixed(1).replace('.', ',')}%`;
 }
 
 function formatCompactBRL(n: number): string {
@@ -112,12 +125,12 @@ function formatMatrixCell(
 ): string {
   if (!stat) return '—';
   if (metric === 'revenue') {
-    return stat.revenue > 0 ? formatCurrencyBRL(stat.revenue) : '—';
+    return stat.revenue > 0 ? formatRevenueBRL(stat.revenue) : '—';
   }
   if (metric === 'orders') {
     return stat.orders > 0 ? formatInt(stat.orders) : '—';
   }
-  return stat.ticket > 0 ? formatCurrencyBRL(stat.ticket) : '—';
+  return stat.ticket > 0 ? formatRevenueBRL(stat.ticket) : '—';
 }
 
 export const RevenueView: React.FC<RevenueViewProps> = ({
@@ -131,6 +144,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
 
   // Shared analytics filters
   const [channel, setChannel] = useState<RevenueChannel>('geral');
+  const [focusMetric, setFocusMetric] = useState<RevenueMatrixMetric>('revenue');
   const [selectedYears, setSelectedYears] = useState<number[]>([]);
   const [selectedMonths, setSelectedMonths] = useState<number[]>([]);
   const [classification, setClassification] = useState<'all' | RevenueStoreClassification>('all');
@@ -141,6 +155,16 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
   const [matrixMetric, setMatrixMetric] = useState<RevenueMatrixMetric>('revenue');
   const [matrixOrder, setMatrixOrder] = useState<RevenueMatrixOrder>('chronological');
   const [yoyMetric, setYoyMetric] = useState<RevenueMatrixMetric>('revenue');
+  const [channelMixMetric, setChannelMixMetric] = useState<'revenue' | 'orders'>('revenue');
+
+  const handleGlobalMetricSelect = (nextMetric: RevenueMatrixMetric) => {
+    setFocusMetric(nextMetric);
+    setMatrixMetric(nextMetric);
+    setYoyMetric(nextMetric);
+    if (nextMetric === 'revenue' || nextMetric === 'orders') {
+      setChannelMixMetric(nextMetric);
+    }
+  };
 
   // Base table filters
   const [baseYearFilter, setBaseYearFilter] = useState<number | 'all'>('all');
@@ -240,6 +264,23 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
     });
   }, [entries, baseYearFilter, baseMonthFilter, baseStoreFilter, baseSearch, storeById]);
 
+  const importTotals = useMemo(() => {
+    if (!importPreview) {
+      return { ifoodRev: 0, ifoodOrd: 0, storeRev: 0, storeOrd: 0 };
+    }
+    let ifoodRev = 0;
+    let ifoodOrd = 0;
+    let storeRev = 0;
+    let storeOrd = 0;
+    for (const r of importPreview.rows) {
+      ifoodRev += r.ifoodRevenue;
+      ifoodOrd += r.ifoodOrders;
+      storeRev += r.storeRevenue;
+      storeOrd += r.storeOrders;
+    }
+    return { ifoodRev, ifoodOrd, storeRev, storeOrd };
+  }, [importPreview]);
+
   const baseTotals = useMemo(() => {
     let ifoodRev = 0;
     let ifoodOrd = 0;
@@ -256,8 +297,10 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
     return {
       ifoodRev,
       ifoodOrd,
+      ifoodAvgTicket: calcTicket(ifoodRev, ifoodOrd),
       storeRev,
       storeOrd,
+      storeAvgTicket: calcTicket(storeRev, storeOrd),
       totalRev,
       totalOrd,
       avgTicket: calcTicket(totalRev, totalOrd),
@@ -361,7 +404,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
     ];
     if (rIfoodRev !== entry.ifoodRevenue) {
       details.push(
-        `Fat. iFood: ${formatCurrencyBRL(entry.ifoodRevenue)} → ${formatCurrencyBRL(rIfoodRev)}`,
+        `Fat. iFood: ${formatRevenueBRL(entry.ifoodRevenue)} → ${formatRevenueBRL(rIfoodRev)}`,
       );
     }
     if (rIfoodOrd !== entry.ifoodOrders) {
@@ -369,13 +412,13 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
     }
     if (rStoreRev !== entry.storeRevenue) {
       details.push(
-        `Fat. Loja: ${formatCurrencyBRL(entry.storeRevenue)} → ${formatCurrencyBRL(rStoreRev)}`,
+        `Fat. Loja: ${formatRevenueBRL(entry.storeRevenue)} → ${formatRevenueBRL(rStoreRev)}`,
       );
     }
     if (rStoreOrd !== entry.storeOrders) {
       details.push(`Ped. Loja: ${formatInt(entry.storeOrders)} → ${formatInt(rStoreOrd)}`);
     }
-    details.push(`Total Geral: ${formatCurrencyBRL(oldTotal)} → ${formatCurrencyBRL(newTotal)}`);
+    details.push(`Total Geral: ${formatRevenueBRL(oldTotal)} → ${formatRevenueBRL(newTotal)}`);
 
     setConfirmState({
       title: 'Confirmar alteração na Base de Faturamento',
@@ -410,7 +453,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
       details: [
         `Loja: ${entry.storeName}`,
         `Competência: ${formatYearMonthLabel(entry.year, entry.monthNum)}`,
-        `Faturamento Total: ${formatCurrencyBRL(total)} (${formatInt(
+        `Faturamento Total: ${formatRevenueBRL(total)} (${formatInt(
           entry.ifoodOrders + entry.storeOrders,
         )} pedidos)`,
       ],
@@ -459,12 +502,12 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
       `Loja: ${targetStore.name} (${REVENUE_CLASSIFICATION_LABELS[targetStore.classification]})`,
       `Competência: ${formatYearMonthLabel(entryForm.year, entryForm.monthNum)}`,
       existing
-        ? `iFood: ${formatCurrencyBRL(existing.ifoodRevenue)} (${formatInt(existing.ifoodOrders)} ped.) → ${formatCurrencyBRL(rIfRev)} (${formatInt(rIfOrd)} ped.)`
-        : `iFood: ${formatCurrencyBRL(rIfRev)} (${formatInt(rIfOrd)} pedidos)`,
+        ? `iFood: ${formatRevenueBRL(existing.ifoodRevenue)} (${formatInt(existing.ifoodOrders)} ped.) → ${formatRevenueBRL(rIfRev)} (${formatInt(rIfOrd)} ped.)`
+        : `iFood: ${formatRevenueBRL(rIfRev)} (${formatInt(rIfOrd)} pedidos)`,
       existing
-        ? `Loja: ${formatCurrencyBRL(existing.storeRevenue)} (${formatInt(existing.storeOrders)} ped.) → ${formatCurrencyBRL(rStRev)} (${formatInt(rStOrd)} ped.)`
-        : `Loja: ${formatCurrencyBRL(rStRev)} (${formatInt(rStOrd)} pedidos)`,
-      `Total do Lançamento: ${formatCurrencyBRL(rIfRev + rStRev)} (${formatInt(rIfOrd + rStOrd)} pedidos)`,
+        ? `Loja: ${formatRevenueBRL(existing.storeRevenue)} (${formatInt(existing.storeOrders)} ped.) → ${formatRevenueBRL(rStRev)} (${formatInt(rStOrd)} ped.)`
+        : `Loja: ${formatRevenueBRL(rStRev)} (${formatInt(rStOrd)} pedidos)`,
+      `Total do Lançamento: ${formatRevenueBRL(rIfRev + rStRev)} (${formatInt(rIfOrd + rStOrd)} pedidos)`,
     ];
 
     setConfirmState({
@@ -689,6 +732,19 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
   const channelLabel =
     CHANNEL_OPTIONS.find((c) => c.id === channel)?.label || 'Geral (Loja + iFood)';
 
+  const focusMetricLabel =
+    METRIC_OPTIONS.find((m) => m.id === focusMetric)?.label || 'Faturamento (R$)';
+
+  const rankedByFocusMetric = useMemo(() => {
+    const copy = [...analytics.byStore];
+    copy.sort((a, b) => {
+      if (focusMetric === 'orders') return b.filteredOrders - a.filteredOrders;
+      if (focusMetric === 'ticket') return b.avgTicket - a.avgTicket;
+      return b.filteredRevenue - a.filteredRevenue;
+    });
+    return copy;
+  }, [analytics.byStore, focusMetric]);
+
   const activeMonthsSummary =
     selectedMonths.length === 0
       ? 'Todos (Jan–Dez)'
@@ -760,6 +816,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
           [
             { id: 'dashboard', label: 'Dashboard Dinâmico', icon: LayoutDashboard },
             { id: 'charts', label: 'Gráficos Multi-Lojas', icon: BarChart3 },
+            { id: 'channels', label: 'Canais & Ticket Médio', icon: Layers },
             { id: 'matrix', label: 'Matriz Geral', icon: Table2 },
             { id: 'base', label: 'Base de Faturamento', icon: FileSpreadsheet },
           ] as Array<{ id: RevenueSubTab; label: string; icon: React.ComponentType<{ className?: string }> }>
@@ -784,30 +841,53 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
         })}
       </div>
 
-      {/* Shared Analytics Filter Bar (shown on Dashboard, Charts, Matrix) */}
+      {/* Shared Analytics Filter Bar (shown on Dashboard, Charts, Channels, Matrix) */}
       {subTab !== 'base' && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Channel Switcher */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
-                <Filter className="w-3 h-3" />
-                Canal:
-              </span>
-              {CHANNEL_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setChannel(opt.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    channel === opt.id
-                      ? 'bg-slate-900 text-white dark:bg-emerald-700'
-                      : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Channel Switcher */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                  <Filter className="w-3 h-3" />
+                  Canal:
+                </span>
+                {CHANNEL_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setChannel(opt.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      channel === opt.id
+                        ? 'bg-slate-900 text-white dark:bg-emerald-700'
+                        : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Focus Metric Switcher */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                  Indicador:
+                </span>
+                {METRIC_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleGlobalMetricSelect(opt.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      focusMetric === opt.id
+                        ? 'bg-emerald-700 text-white'
+                        : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Years Multi-Toggle */}
@@ -844,6 +924,45 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Quick 1-click presets for common Channel + Metric views */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+              Atalhos:
+            </span>
+            {(
+              [
+                { label: 'Geral (iFood + Loja)', ch: 'geral', m: 'revenue' },
+                { label: 'Fat. iFood', ch: 'ifood', m: 'revenue' },
+                { label: 'Fat. Loja', ch: 'loja', m: 'revenue' },
+                { label: 'Pedidos Geral', ch: 'geral', m: 'orders' },
+                { label: 'Pedidos iFood', ch: 'ifood', m: 'orders' },
+                { label: 'Pedidos Loja', ch: 'loja', m: 'orders' },
+                { label: 'TM Geral', ch: 'geral', m: 'ticket' },
+                { label: 'TM iFood', ch: 'ifood', m: 'ticket' },
+                { label: 'TM Loja', ch: 'loja', m: 'ticket' },
+              ] as Array<{ label: string; ch: RevenueChannel; m: RevenueMatrixMetric }>
+            ).map((preset) => {
+              const active = channel === preset.ch && focusMetric === preset.m;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setChannel(preset.ch);
+                    handleGlobalMetricSelect(preset.m);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                      : 'border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Months Multi-Toggle */}
@@ -925,7 +1044,8 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 Recorte Ativo
               </label>
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-300 truncate">
-                <strong className="font-mono">{analytics.effectiveYears.join(', ') || '—'}</strong> ·{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">{focusMetricLabel}</strong> ·{' '}
+                {channelLabel} · <strong className="font-mono">{analytics.effectiveYears.join(', ') || '—'}</strong> ·{' '}
                 {activeMonthsSummary} · {analytics.activeStores.length} loja(s)
               </div>
             </div>
@@ -1004,36 +1124,37 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 Faturamento ({channelLabel})
               </p>
               <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                {formatCurrencyBRL(analytics.kpis.totalRevenue)}
+                {formatRevenueBRL(analytics.kpis.totalRevenue)}
               </p>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                iFood: {formatCurrencyBRL(analytics.kpis.ifoodRevenue)} · Loja:{' '}
-                {formatCurrencyBRL(analytics.kpis.storeRevenue)}
+              <p className="mt-1.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                iFood: {formatRevenueBRL(analytics.kpis.ifoodRevenue)} · Loja:{' '}
+                {formatRevenueBRL(analytics.kpis.storeRevenue)}
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Pedidos Totais
+                Pedidos ({channelLabel})
               </p>
               <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {formatInt(analytics.kpis.totalOrders)}
               </p>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                iFood: {formatInt(analytics.kpis.ifoodOrders)} · Loja:{' '}
+              <p className="mt-1.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                iFood: {formatInt(analytics.kpis.ifoodOrders)} ({formatPct(analytics.kpis.ifoodOrderSharePct)}) · Loja:{' '}
                 {formatInt(analytics.kpis.storeOrders)}
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Ticket Médio (TM)
+                Ticket Médio ({channelLabel})
               </p>
               <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                {formatCurrencyBRL(analytics.kpis.avgTicket)}
+                {formatRevenueBRL(analytics.kpis.avgTicket)}
               </p>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Base: {analytics.kpis.entriesCount} competência(s) no recorte
+              <p className="mt-1.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                TM iFood: {formatRevenueBRL(analytics.kpis.ifoodAvgTicket)} · TM Loja:{' '}
+                {formatRevenueBRL(analytics.kpis.storeAvgTicket)}
               </p>
             </div>
 
@@ -1042,90 +1163,152 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 Participação iFood %
               </p>
               <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                {analytics.kpis.ifoodSharePct.toFixed(1).replace('.', ',')}%
+                {formatPct(analytics.kpis.ifoodSharePct)}
               </p>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Loja física: {analytics.kpis.storeSharePct.toFixed(1).replace('.', ',')}% do total
+              <p className="mt-1.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                Loja: {formatPct(analytics.kpis.storeSharePct)} fat. · {formatPct(analytics.kpis.ifoodOrderSharePct)} ped. iFood
               </p>
             </div>
           </div>
 
-          {/* Charts Grid */}
+          {/* Primary Charts Grid (follows Canal + Indicador) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Monthly Channel Stacked/Bar Chart */}
+            {/* Monthly Channel Evolution (Revenue / Orders / Ticket) */}
             <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <div className="mb-4">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Evolução Mensal Consolidada ({channelLabel})
+                  Evolução Mensal — {focusMetricLabel} ({channelLabel})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Comparativo mensal entre iFood e Loja ({analytics.effectiveYears.join(', ') || 'Todos os anos'})
+                  Série mensal consolidada entre iFood e Loja ({analytics.effectiveYears.join(', ') || 'Todos os anos'})
                 </p>
               </div>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={analytics.monthlyConsolidated}
-                    margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
-                    <YAxis
-                      tickFormatter={formatCompactBRL}
-                      tick={{ fontSize: 11, fill: '#64748b' }}
-                      width={66}
-                    />
-                    <Tooltip
-                      formatter={(val, name) => [
-                        formatCurrencyBRL(Number(val || 0)),
-                        String(name || ''),
-                      ]}
-                      contentStyle={{
-                        borderRadius: 10,
-                        borderColor: '#cbd5e1',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
-                    {channel !== 'loja' && (
-                      <Bar
-                        dataKey="ifoodRevenue"
-                        name="iFood"
-                        stackId="rev"
-                        fill="#047857"
-                        radius={channel === 'ifood' ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                  {focusMetric === 'ticket' ? (
+                    <LineChart
+                      data={analytics.monthlyConsolidated}
+                      margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                      <YAxis
+                        tickFormatter={(v: number) => `R$ ${v.toFixed(0)}`}
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        width={60}
                       />
-                    )}
-                    {channel !== 'ifood' && (
-                      <Bar
-                        dataKey="storeRevenue"
-                        name="Loja"
-                        stackId="rev"
-                        fill="#2563eb"
-                        radius={[4, 4, 0, 0]}
+                      <Tooltip
+                        formatter={(val, name) => [
+                          formatRevenueBRL(Number(val || 0)),
+                          String(name || ''),
+                        ]}
+                        contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
                       />
-                    )}
-                  </BarChart>
+                      <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                      {channel === 'geral' && (
+                        <Line
+                          type="monotone"
+                          dataKey="overallAvgTicket"
+                          name="TM Geral"
+                          stroke="#0f172a"
+                          strokeWidth={2.5}
+                          dot={{ r: 3 }}
+                        />
+                      )}
+                      {channel !== 'loja' && (
+                        <Line
+                          type="monotone"
+                          dataKey="ifoodAvgTicket"
+                          name="TM iFood"
+                          stroke="#047857"
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                        />
+                      )}
+                      {channel !== 'ifood' && (
+                        <Line
+                          type="monotone"
+                          dataKey="storeAvgTicket"
+                          name="TM Loja"
+                          stroke="#2563eb"
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                        />
+                      )}
+                    </LineChart>
+                  ) : (
+                    <BarChart
+                      data={analytics.monthlyConsolidated}
+                      margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                      <YAxis
+                        tickFormatter={
+                          focusMetric === 'orders' ? (v: number) => formatInt(v) : formatCompactBRL
+                        }
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        width={64}
+                      />
+                      <Tooltip
+                        formatter={(val, name) => [
+                          focusMetric === 'orders'
+                            ? `${formatInt(Number(val || 0))} pedidos`
+                            : formatRevenueBRL(Number(val || 0)),
+                          String(name || ''),
+                        ]}
+                        contentStyle={{
+                          borderRadius: 10,
+                          borderColor: '#cbd5e1',
+                          fontSize: 12,
+                        }}
+                      />
+                      <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                      {channel !== 'loja' && (
+                        <Bar
+                          dataKey={focusMetric === 'orders' ? 'ifoodOrders' : 'ifoodRevenue'}
+                          name={focusMetric === 'orders' ? 'Pedidos iFood' : 'Fat. iFood'}
+                          stackId="metricStack"
+                          fill="#047857"
+                          radius={channel === 'ifood' ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                        />
+                      )}
+                      {channel !== 'ifood' && (
+                        <Bar
+                          dataKey={focusMetric === 'orders' ? 'storeOrders' : 'storeRevenue'}
+                          name={focusMetric === 'orders' ? 'Pedidos Loja' : 'Fat. Loja'}
+                          stackId="metricStack"
+                          fill="#2563eb"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      )}
+                    </BarChart>
+                  )}
                 </ResponsiveContainer>
               </div>
             </section>
 
-            {/* Ranking por Loja Chart */}
+            {/* Ranking por Loja Chart (follows Canal + Indicador) */}
             <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <div className="mb-4">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Ranking de Faturamento por Loja
+                  Ranking por Loja — {focusMetricLabel}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Ordenado do maior para o menor volume ({channelLabel})
+                  Ordenado do maior para o menor ({channelLabel})
                 </p>
               </div>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={analytics.byStore.map((r) => ({
+                    data={rankedByFocusMetric.map((r) => ({
                       name: r.store.name,
-                      revenue: Number(r.filteredRevenue.toFixed(2)),
+                      val:
+                        focusMetric === 'orders'
+                          ? r.filteredOrders
+                          : focusMetric === 'ticket'
+                            ? Number(r.avgTicket.toFixed(2))
+                            : Number(r.filteredRevenue.toFixed(2)),
                     }))}
                     layout="vertical"
                     margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
@@ -1133,7 +1316,13 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
                     <XAxis
                       type="number"
-                      tickFormatter={formatCompactBRL}
+                      tickFormatter={
+                        focusMetric === 'orders'
+                          ? (v: number) => formatInt(v)
+                          : focusMetric === 'ticket'
+                            ? (v: number) => `R$ ${v.toFixed(0)}`
+                            : formatCompactBRL
+                      }
                       tick={{ fontSize: 11, fill: '#64748b' }}
                     />
                     <YAxis
@@ -1143,11 +1332,16 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                       tick={{ fontSize: 11, fill: '#475569' }}
                     />
                     <Tooltip
-                      formatter={(val) => [formatCurrencyBRL(Number(val || 0)), 'Faturamento']}
+                      formatter={(val) => [
+                        focusMetric === 'orders'
+                          ? `${formatInt(Number(val || 0))} pedidos`
+                          : formatRevenueBRL(Number(val || 0)),
+                        focusMetricLabel,
+                      ]}
                       contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
                     />
-                    <Bar dataKey="revenue" name="Faturamento" radius={[0, 4, 4, 0]}>
-                      {analytics.byStore.map((entry, idx) => (
+                    <Bar dataKey="val" name={focusMetricLabel} radius={[0, 4, 4, 0]}>
+                      {rankedByFocusMetric.map((entry, idx) => (
                         <Cell
                           key={entry.store.id}
                           fill={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
@@ -1160,7 +1354,112 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
             </section>
           </div>
 
-          {/* Consolidado Mensal Table */}
+          {/* Secondary Charts Row: Pedidos por Canal & Ticket Médio Comparativo */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Volume Mensal de Pedidos (iFood vs Loja)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Comparativo mensal de quantidade de pedidos por canal
+                </p>
+              </div>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={analytics.monthlyConsolidated}
+                    margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={(v: number) => formatInt(v)}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={54}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        `${formatInt(Number(val || 0))} pedidos`,
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="ifoodOrders" name="Pedidos iFood" stackId="ord" fill="#047857" />
+                    <Bar
+                      dataKey="storeOrders"
+                      name="Pedidos Loja"
+                      stackId="ord"
+                      fill="#2563eb"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Comparativo de Ticket Médio (TM iFood vs TM Loja vs TM Geral)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Evolução mensal do ticket médio em reais por canal
+                </p>
+              </div>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={analytics.monthlyConsolidated}
+                    margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={(v: number) => `R$ ${v.toFixed(0)}`}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={58}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Line
+                      type="monotone"
+                      dataKey="overallAvgTicket"
+                      name="TM Geral"
+                      stroke="#0f172a"
+                      strokeWidth={2.5}
+                      dot={{ r: 2.5 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="ifoodAvgTicket"
+                      name="TM iFood"
+                      stroke="#047857"
+                      strokeWidth={2}
+                      dot={{ r: 2.5 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="storeAvgTicket"
+                      name="TM Loja"
+                      stroke="#2563eb"
+                      strokeWidth={2}
+                      dot={{ r: 2.5 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          </div>
+
+          {/* Consolidado Mensal Table (with full footer totals) */}
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
@@ -1168,7 +1467,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                   Consolidado Mensal da Rede
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Detalhamento de faturamento, pedidos, ticket médio e share iFood por mês
+                  Detalhamento de faturamento, pedidos, ticket médio por canal (iFood e Loja) e share iFood
                 </p>
               </div>
             </div>
@@ -1176,15 +1475,17 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
-                    <th className="px-4 py-2.5 text-left font-semibold">Mês / Ano</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Fat. iFood</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Ped. iFood</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Fat. Loja</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Ped. Loja</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Fat. Total</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Pedidos</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Ticket Médio</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Share iFood</th>
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Mês / Ano</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Total</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Pedidos</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Geral</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Share iFood</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1193,69 +1494,130 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                       key={row.yearMonth}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                     >
-                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      <td className="px-3.5 py-2 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         <span>{REVENUE_MONTH_LABELS[row.monthNum - 1]}</span>
                         <span className="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300">
                           {row.year}
                         </span>
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums">
-                        {formatCurrencyBRL(row.ifoodRevenue)}
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.ifoodRevenue)}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {formatInt(row.ifoodOrders)}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums">
-                        {formatCurrencyBRL(row.storeRevenue)}
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {row.ifoodOrders > 0 ? formatRevenueBRL(row.ifoodAvgTicket) : '—'}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.storeRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {formatInt(row.storeOrders)}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                        {formatCurrencyBRL(row.totalRevenue)}
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {row.storeOrders > 0 ? formatRevenueBRL(row.storeAvgTicket) : '—'}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums">
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatRevenueBRL(row.totalRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatInt(row.totalOrders)}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                        {row.totalOrders > 0 ? formatCurrencyBRL(row.avgTicket) : '—'}
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
+                        {row.totalOrders > 0 ? formatRevenueBRL(row.overallAvgTicket) : '—'}
                       </td>
-                      <td className="px-4 py-2 text-right font-mono tabular-nums">
-                        {row.totalRevenue > 0
-                          ? `${row.ifoodSharePct.toFixed(1).replace('.', ',')}%`
-                          : '—'}
+                      <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                        {row.totalRevenue > 0 ? formatPct(row.ifoodSharePct) : '—'}
                       </td>
                     </tr>
                   ))}
+                  {analytics.monthlyConsolidated.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                        Nenhum mês encontrado para os filtros aplicados.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 whitespace-nowrap">
+                      TOTAL DO PERÍODO ({analytics.monthlyConsolidated.length}m)
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.ifoodOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.ifoodAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.storeAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {formatRevenueBRL(
+                        analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue,
+                      )}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.ifoodOrders + analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders + analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.overallAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue > 0
+                        ? formatPct(analytics.kpis.ifoodSharePct)
+                        : '—'}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </section>
 
-          {/* Desempenho Comparativo por Loja */}
+          {/* Desempenho Comparativo por Loja (with full footer totals) */}
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Desempenho Comparativo por Loja
               </h2>
               <p className="text-xs text-slate-500">
-                Ranking com classificação (Matriz, Filial Própria ou Franquia), status e participação na rede
+                Ranking com classificação (Matriz, Filial Própria ou Franquia), pedidos, ticket médio e participação na rede
               </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
-                    <th className="px-4 py-2.5 text-left font-semibold">Loja</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Classificação</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Status</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Fat. iFood</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Fat. Loja</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Faturamento ({channelLabel})</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Pedidos</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Ticket Médio</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Share iFood</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">% Rede</th>
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Loja</th>
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Classificação</th>
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Status</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. ({channelLabel})</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Pedidos</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">% Rede</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1264,18 +1626,18 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                       key={row.store.id}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                     >
-                      <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-slate-100">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {row.store.name}
                       </td>
-                      <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">
+                      <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {REVENUE_CLASSIFICATION_LABELS[row.store.classification]}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap">
                         <span
-                          className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${
+                          className={`text-[11px] font-semibold ${
                             row.store.status === 'ativa'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
                           {REVENUE_STATUS_LABELS[row.store.status]}
@@ -1284,39 +1646,89 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                             : ''}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                        {formatCurrencyBRL(row.ifoodRevenue)}
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.ifoodRevenue)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                        {formatCurrencyBRL(row.storeRevenue)}
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        {formatInt(row.ifoodOrders)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                        {formatCurrencyBRL(row.filteredRevenue)}
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {row.ifoodOrders > 0 ? formatRevenueBRL(row.ifoodAvgTicket) : '—'}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.storeRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        {formatInt(row.storeOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {row.storeOrders > 0 ? formatRevenueBRL(row.storeAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatRevenueBRL(row.filteredRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatInt(row.filteredOrders)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                        {row.filteredOrders > 0 ? formatCurrencyBRL(row.avgTicket) : '—'}
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
+                        {row.filteredOrders > 0 ? formatRevenueBRL(row.avgTicket) : '—'}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                        {row.totalRevenue > 0
-                          ? `${row.ifoodSharePct.toFixed(1).replace('.', ',')}%`
-                          : '—'}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-medium">
-                        {row.shareOfNetworkPct.toFixed(1).replace('.', ',')}%
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-medium whitespace-nowrap">
+                        {formatPct(row.shareOfNetworkPct)}
                       </td>
                     </tr>
                   ))}
                   {analytics.byStore.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
+                      <td colSpan={13} className="px-4 py-8 text-center text-slate-500">
                         Nenhuma loja selecionada nos filtros acima.
                       </td>
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 whitespace-nowrap" colSpan={3}>
+                      TOTAL DA REDE ({analytics.byStore.length} loja{analytics.byStore.length === 1 ? '' : 's'})
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.ifoodOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.ifoodAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.storeAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.totalRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(analytics.kpis.totalOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {analytics.kpis.totalOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.avgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.totalRevenue > 0 ? '100,0%' : '—'}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </section>
@@ -1327,227 +1739,906 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
       {/* TAB 2: GRÁFICOS MULTI-LOJAS                                          */}
       {/* ==================================================================== */}
       {subTab === 'charts' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Chart 1: Faturamento Mensal por Loja */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="mb-3">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                1. Faturamento Mensal por Loja ({channelLabel})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Curva de receita mensal comparando as lojas selecionadas
-              </p>
-            </div>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={analytics.multiStoreMonthly}
-                  margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis
-                    tickFormatter={formatCompactBRL}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    width={64}
-                  />
-                  <Tooltip
-                    formatter={(val, name) => [
-                      formatCurrencyBRL(Number(val || 0)),
-                      String(name || ''),
-                    ]}
-                    contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
-                  />
-                  <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
-                  {analytics.activeStores.map((s, idx) => (
-                    <Line
-                      key={s.id}
-                      type="monotone"
-                      dataKey={`${s.id}__rev`}
-                      name={s.name}
-                      stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
-                      strokeWidth={2}
-                      dot={{ r: 2.5 }}
-                      activeDot={{ r: 5 }}
-                    />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-
-          {/* Chart 2: Pedidos Mensais por Loja */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="mb-3">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                2. Pedidos Mensais por Loja ({channelLabel})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Volume mensal de pedidos atendidos por unidade
-              </p>
-            </div>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={analytics.multiStoreMonthly}
-                  margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis
-                    tickFormatter={(v: number) => formatInt(v)}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    width={52}
-                  />
-                  <Tooltip
-                    formatter={(val, name) => [formatInt(Number(val || 0)), String(name || '')]}
-                    contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
-                  />
-                  <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
-                  {analytics.activeStores.map((s, idx) => (
-                    <Line
-                      key={s.id}
-                      type="monotone"
-                      dataKey={`${s.id}__ord`}
-                      name={s.name}
-                      stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
-                      strokeWidth={2}
-                      dot={{ r: 2.5 }}
-                      activeDot={{ r: 5 }}
-                    />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-
-          {/* Chart 3: Ticket Médio Mensal por Loja */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="mb-3">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                3. Ticket Médio Mensal por Loja ({channelLabel})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Evolução do Ticket Médio (R$) por loja ao longo dos meses
-              </p>
-            </div>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={analytics.multiStoreMonthly}
-                  margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis
-                    tickFormatter={(v: number) => `R$ ${v.toFixed(0)}`}
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    width={58}
-                  />
-                  <Tooltip
-                    formatter={(val, name) => [
-                      formatCurrencyBRL(Number(val || 0)),
-                      String(name || ''),
-                    ]}
-                    contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
-                  />
-                  <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
-                  {analytics.activeStores.map((s, idx) => (
-                    <Line
-                      key={s.id}
-                      type="monotone"
-                      dataKey={`${s.id}__tkt`}
-                      name={s.name}
-                      stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
-                      strokeWidth={2}
-                      dot={{ r: 2.5 }}
-                      activeDot={{ r: 5 }}
-                    />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-
-          {/* Chart 4: Comparativo Ano a Ano (YoY) */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-            <div className="mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Chart 1: Faturamento Mensal por Loja */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  4. Comparativo Ano a Ano (YoY) — Rede
+                  1. Faturamento Mensal por Loja ({channelLabel})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Comparação mensal direta entre os anos ({channelLabel})
+                  Curva de receita mensal comparando as lojas selecionadas
                 </p>
               </div>
-              <div className="flex items-center gap-1">
-                {METRIC_OPTIONS.map((m) => (
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={analytics.multiStoreMonthly}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={formatCompactBRL}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={64}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
+                    {analytics.activeStores.map((s, idx) => (
+                      <Line
+                        key={s.id}
+                        type="monotone"
+                        dataKey={`${s.id}__rev`}
+                        name={s.name}
+                        stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                        activeDot={{ r: 5 }}
+                      />
+                    ))}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Chart 2: Pedidos Mensais por Loja */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  2. Pedidos Mensais por Loja ({channelLabel})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Volume mensal de pedidos atendidos por unidade
+                </p>
+              </div>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={analytics.multiStoreMonthly}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={(v: number) => formatInt(v)}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={52}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        `${formatInt(Number(val || 0))} pedidos`,
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
+                    {analytics.activeStores.map((s, idx) => (
+                      <Line
+                        key={s.id}
+                        type="monotone"
+                        dataKey={`${s.id}__ord`}
+                        name={s.name}
+                        stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                        activeDot={{ r: 5 }}
+                      />
+                    ))}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Chart 3: Ticket Médio Mensal por Loja */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  3. Ticket Médio Mensal por Loja ({channelLabel})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Evolução do Ticket Médio (R$) por loja ao longo dos meses
+                </p>
+              </div>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={analytics.multiStoreMonthly}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={(v: number) => `R$ ${v.toFixed(0)}`}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={58}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 11 }} />
+                    {analytics.activeStores.map((s, idx) => (
+                      <Line
+                        key={s.id}
+                        type="monotone"
+                        dataKey={`${s.id}__tkt`}
+                        name={s.name}
+                        stroke={STORE_CHART_COLORS[idx % STORE_CHART_COLORS.length]}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                        activeDot={{ r: 5 }}
+                      />
+                    ))}
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Chart 4: Comparativo Ano a Ano (YoY) */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    4. Comparativo Ano a Ano (YoY) — Rede
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Comparação mensal direta entre os anos ({channelLabel})
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  {METRIC_OPTIONS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setYoyMetric(m.id)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        yoyMetric === m.id
+                          ? 'bg-emerald-700 text-white'
+                          : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {m.id === 'revenue' ? 'R$' : m.id === 'orders' ? 'Pedidos' : 'TM'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={analytics.yoyComparison}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={(v: number) =>
+                        yoyMetric === 'orders'
+                          ? formatInt(v)
+                          : yoyMetric === 'ticket'
+                            ? `R$ ${v.toFixed(0)}`
+                            : formatCompactBRL(v)
+                      }
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={64}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        yoyMetric === 'orders'
+                          ? `${formatInt(Number(val || 0))} pedidos`
+                          : formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 12 }} />
+                    {analytics.effectiveYears.map((y, idx) => {
+                      const keyPrefix =
+                        yoyMetric === 'revenue' ? 'rev' : yoyMetric === 'orders' ? 'ord' : 'tkt';
+                      return (
+                        <Bar
+                          key={y}
+                          dataKey={`${keyPrefix}_${y}`}
+                          name={String(y)}
+                          fill={YEAR_CHART_COLORS[idx % YEAR_CHART_COLORS.length]}
+                          radius={[3, 3, 0, 0]}
+                        />
+                      );
+                    })}
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Chart 5: Mix iFood vs Loja por Unidade */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    5. Mix de Canais por Loja (iFood vs Loja)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Composição acumulada de cada loja entre entrega (iFood) e balcão (Loja)
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
                   <button
-                    key={m.id}
                     type="button"
-                    onClick={() => setYoyMetric(m.id)}
+                    onClick={() => setChannelMixMetric('revenue')}
                     className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                      yoyMetric === m.id
+                      channelMixMetric === 'revenue'
                         ? 'bg-emerald-700 text-white'
                         : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {m.id === 'revenue' ? 'R$' : m.id === 'orders' ? 'Pedidos' : 'TM'}
+                    Faturamento (R$)
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setChannelMixMetric('orders')}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                      channelMixMetric === 'orders'
+                        ? 'bg-emerald-700 text-white'
+                        : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Pedidos
+                  </button>
+                </div>
               </div>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={analytics.byStore.map((r) => ({
+                      name: r.store.name,
+                      ifood:
+                        channelMixMetric === 'orders'
+                          ? r.ifoodOrders
+                          : Number(r.ifoodRevenue.toFixed(2)),
+                      loja:
+                        channelMixMetric === 'orders'
+                          ? r.storeOrders
+                          : Number(r.storeRevenue.toFixed(2)),
+                    }))}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 10, fill: '#64748b' }}
+                      interval={0}
+                      angle={analytics.byStore.length > 5 ? -20 : 0}
+                      textAnchor={analytics.byStore.length > 5 ? 'end' : 'middle'}
+                    />
+                    <YAxis
+                      tickFormatter={
+                        channelMixMetric === 'orders' ? (v: number) => formatInt(v) : formatCompactBRL
+                      }
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={64}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        channelMixMetric === 'orders'
+                          ? `${formatInt(Number(val || 0))} pedidos`
+                          : formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Bar
+                      dataKey="ifood"
+                      name={channelMixMetric === 'orders' ? 'Pedidos iFood' : 'Fat. iFood'}
+                      stackId="mix"
+                      fill="#047857"
+                    />
+                    <Bar
+                      dataKey="loja"
+                      name={channelMixMetric === 'orders' ? 'Pedidos Loja' : 'Fat. Loja'}
+                      stackId="mix"
+                      fill="#2563eb"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            {/* Chart 6: Ticket Médio por Loja (TM iFood vs TM Loja vs TM Geral) */}
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  6. Ticket Médio por Loja (TM iFood vs TM Loja vs TM Geral)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Diferença de ticket médio entre canais em cada unidade
+                </p>
+              </div>
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={analytics.byStore.map((r) => ({
+                      name: r.store.name,
+                      tmIfood: r.ifoodAvgTicket,
+                      tmLoja: r.storeAvgTicket,
+                      tmGeral: r.overallAvgTicket,
+                    }))}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fontSize: 10, fill: '#64748b' }}
+                      interval={0}
+                      angle={analytics.byStore.length > 5 ? -20 : 0}
+                      textAnchor={analytics.byStore.length > 5 ? 'end' : 'middle'}
+                    />
+                    <YAxis
+                      tickFormatter={(v: number) => `R$ ${v.toFixed(0)}`}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={58}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="tmIfood" name="TM iFood" fill="#047857" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="tmLoja" name="TM Loja" fill="#2563eb" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="tmGeral" name="TM Geral" fill="#475569" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          </div>
+
+          {/* Totals Summary Table under Multi-Store Charts */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Totais do Recorte nos Gráficos ({channelLabel})
+              </h2>
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                {analytics.activeStores.length} loja(s) · {analytics.monthlyConsolidated.length} mês(es)
+              </span>
             </div>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={analytics.yoyComparison}
-                  margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
-                  <YAxis
-                    tickFormatter={(v: number) =>
-                      yoyMetric === 'orders'
-                        ? formatInt(v)
-                        : yoyMetric === 'ticket'
-                          ? `R$ ${v.toFixed(0)}`
-                          : formatCompactBRL(v)
-                    }
-                    tick={{ fontSize: 11, fill: '#64748b' }}
-                    width={64}
-                  />
-                  <Tooltip
-                    formatter={(val, name) => [
-                      yoyMetric === 'orders'
-                        ? formatInt(Number(val || 0))
-                        : formatCurrencyBRL(Number(val || 0)),
-                      String(name || ''),
-                    ]}
-                    contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
-                  />
-                  <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: 12 }} />
-                  {analytics.effectiveYears.map((y, idx) => {
-                    const keyPrefix =
-                      yoyMetric === 'revenue' ? 'rev' : yoyMetric === 'orders' ? 'ord' : 'tkt';
-                    return (
-                      <Bar
-                        key={y}
-                        dataKey={`${keyPrefix}_${y}`}
-                        name={String(y)}
-                        fill={YEAR_CHART_COLORS[idx % YEAR_CHART_COLORS.length]}
-                        radius={[3, 3, 0, 0]}
-                      />
-                    );
-                  })}
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
+                    <th className="px-4 py-2.5 text-left font-semibold">Resumo</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Fat. iFood</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Ped. iFood</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">TM iFood</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Fat. Loja</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Ped. Loja</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">TM Loja</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Fat. Total</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Pedidos Total</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">TM Geral</th>
+                  </tr>
+                </thead>
+                <tfoot>
+                  <tr className="bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-4 py-3 whitespace-nowrap">TOTAL DO PERÍODO</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatRevenueBRL(analytics.kpis.ifoodAvgTicket)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatRevenueBRL(analytics.kpis.storeAvgTicket)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders + analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
+                      {formatRevenueBRL(analytics.kpis.overallAvgTicket)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
           </section>
         </div>
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 3: MATRIZ GERAL                                                  */}
+      {/* TAB 3: CANAIS & TICKET MÉDIO                                         */}
+      {/* ==================================================================== */}
+      {subTab === 'channels' && (
+        <div className="space-y-6">
+          {/* 3 Channel Summary Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                Canal iFood
+              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                </span>
+                <span className="text-xs font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                  {formatPct(analytics.kpis.ifoodSharePct)} fat.
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums pt-1 border-t border-slate-100 dark:border-slate-800">
+                <span>
+                  Pedidos: <strong>{formatInt(analytics.kpis.ifoodOrders)}</strong> ({formatPct(analytics.kpis.ifoodOrderSharePct)})
+                </span>
+                <span>
+                  TM: <strong>{formatRevenueBRL(analytics.kpis.ifoodAvgTicket)}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                Canal Loja Física
+              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                </span>
+                <span className="text-xs font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-400">
+                  {formatPct(analytics.kpis.storeSharePct)} fat.
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums pt-1 border-t border-slate-100 dark:border-slate-800">
+                <span>
+                  Pedidos: <strong>{formatInt(analytics.kpis.storeOrders)}</strong> ({formatPct(analytics.kpis.storeOrderSharePct)})
+                </span>
+                <span>
+                  TM: <strong>{formatRevenueBRL(analytics.kpis.storeAvgTicket)}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Consolidado &amp; Diferença de Ticket
+              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatRevenueBRL(analytics.kpis.overallAvgTicket)}
+                </span>
+                <span className="text-xs font-mono tabular-nums text-slate-500">TM Geral</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums pt-1 border-t border-slate-100 dark:border-slate-800">
+                <span>
+                  Pedidos Total: <strong>{formatInt(analytics.kpis.ifoodOrders + analytics.kpis.storeOrders)}</strong>
+                </span>
+                <span>
+                  iFood − Loja:{' '}
+                  <strong
+                    className={
+                      analytics.kpis.ifoodAvgTicket - analytics.kpis.storeAvgTicket >= 0
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }
+                  >
+                    {analytics.kpis.ifoodAvgTicket - analytics.kpis.storeAvgTicket >= 0 ? '+' : ''}
+                    {formatRevenueBRL(analytics.kpis.ifoodAvgTicket - analytics.kpis.storeAvgTicket)}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Channel Charts */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Evolução da Participação iFood (% Faturamento vs % Pedidos)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Acompanhamento da dependência de entrega mês a mês na rede
+                </p>
+              </div>
+              <div className="h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={analytics.monthlyConsolidated}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      domain={[0, 100]}
+                      tickFormatter={(v: number) => `${v}%`}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={46}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        formatPct(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Line
+                      type="monotone"
+                      dataKey="ifoodSharePct"
+                      name="% Faturamento iFood"
+                      stroke="#047857"
+                      strokeWidth={2.5}
+                      dot={{ r: 3 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="ifoodOrderSharePct"
+                      name="% Pedidos iFood"
+                      stroke="#d97706"
+                      strokeWidth={2}
+                      dot={{ r: 2.5 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+              <div className="mb-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Comparativo por Classificação ({focusMetricLabel})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Matriz vs Filial Própria vs Franquia ({channelLabel})
+                </p>
+              </div>
+              <div className="h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={analytics.byClassification.map((c) => ({
+                      name: `${c.label} (${c.storesCount})`,
+                      ifood:
+                        focusMetric === 'orders'
+                          ? c.ifoodOrders
+                          : focusMetric === 'ticket'
+                            ? c.ifoodAvgTicket
+                            : Number(c.ifoodRevenue.toFixed(2)),
+                      loja:
+                        focusMetric === 'orders'
+                          ? c.storeOrders
+                          : focusMetric === 'ticket'
+                            ? c.storeAvgTicket
+                            : Number(c.storeRevenue.toFixed(2)),
+                    }))}
+                    margin={{ top: 8, right: 14, left: 4, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <YAxis
+                      tickFormatter={
+                        focusMetric === 'orders'
+                          ? (v: number) => formatInt(v)
+                          : focusMetric === 'ticket'
+                            ? (v: number) => `R$ ${v.toFixed(0)}`
+                            : formatCompactBRL
+                      }
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      width={64}
+                    />
+                    <Tooltip
+                      formatter={(val, name) => [
+                        focusMetric === 'orders'
+                          ? `${formatInt(Number(val || 0))} pedidos`
+                          : formatRevenueBRL(Number(val || 0)),
+                        String(name || ''),
+                      ]}
+                      contentStyle={{ borderRadius: 10, borderColor: '#cbd5e1', fontSize: 12 }}
+                    />
+                    <Legend verticalAlign="top" height={34} wrapperStyle={{ fontSize: 12 }} />
+                    <Bar
+                      dataKey="ifood"
+                      name={
+                        focusMetric === 'orders'
+                          ? 'Ped. iFood'
+                          : focusMetric === 'ticket'
+                            ? 'TM iFood'
+                            : 'Fat. iFood'
+                      }
+                      fill="#047857"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="loja"
+                      name={
+                        focusMetric === 'orders'
+                          ? 'Ped. Loja'
+                          : focusMetric === 'ticket'
+                            ? 'TM Loja'
+                            : 'Fat. Loja'
+                      }
+                      fill="#2563eb"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          </div>
+
+          {/* Table by Classification (with Totals footer) */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Consolidado por Classificação de Unidade
+              </h2>
+              <p className="text-xs text-slate-500">
+                Desempenho de canais e ticket médio agrupado por Matriz, Filial Própria e Franquia
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Classificação</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Lojas</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Total</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Pedidos</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Geral</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Share iFood</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {analytics.byClassification.map((c) => (
+                    <tr key={c.classification} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {c.label}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">{c.storesCount}</td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(c.ifoodRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(c.ifoodOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {c.ifoodOrders > 0 ? formatRevenueBRL(c.ifoodAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(c.storeRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(c.storeOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {c.storeOrders > 0 ? formatRevenueBRL(c.storeAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatRevenueBRL(c.totalRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(c.totalOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
+                        {c.totalOrders > 0 ? formatRevenueBRL(c.overallAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {c.totalRevenue > 0 ? formatPct(c.ifoodSharePct) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {analytics.byClassification.length === 0 && (
+                    <tr>
+                      <td colSpan={12} className="px-4 py-8 text-center text-slate-500">
+                        Nenhuma unidade encontrada nos filtros selecionados.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 whitespace-nowrap">TOTAL DA REDE</td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {analytics.activeStores.length}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.ifoodAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.storeAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders + analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders + analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.overallAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue > 0
+                        ? formatPct(analytics.kpis.ifoodSharePct)
+                        : '—'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+
+          {/* Complete Channel & Ticket Table by Store (with Totals footer) */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Detalhamento Completo por Loja (Pedidos, Faturamento e Ticket Médio por Canal)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Visão lado a lado de iFood, Loja Física e Consolidado com totais no rodapé
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
+                    <th className="px-3.5 py-2.5 text-left font-semibold whitespace-nowrap">Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM iFood</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Ped. Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Loja</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Fat. Total</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Pedidos</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">TM Geral</th>
+                    <th className="px-3.5 py-2.5 text-right font-semibold whitespace-nowrap">Share iFood</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {analytics.byStore.map((row) => (
+                    <tr key={row.store.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {row.store.name}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.ifoodRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(row.ifoodOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                        {row.ifoodOrders > 0 ? formatRevenueBRL(row.ifoodAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatRevenueBRL(row.storeRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(row.storeOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                        {row.storeOrders > 0 ? formatRevenueBRL(row.storeAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatRevenueBRL(row.totalRevenue)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {formatInt(row.totalOrders)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                        {row.totalOrders > 0 ? formatRevenueBRL(row.overallAvgTicket) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {row.totalRevenue > 0 ? formatPct(row.ifoodSharePct) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {analytics.byStore.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                        Nenhuma loja selecionada nos filtros acima.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 whitespace-nowrap">
+                      TOTAL DA REDE ({analytics.byStore.length})
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.ifoodAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-blue-800 dark:text-blue-300 whitespace-nowrap">
+                      {analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.storeAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {formatRevenueBRL(analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {formatInt(analytics.kpis.ifoodOrders + analytics.kpis.storeOrders)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {analytics.kpis.ifoodOrders + analytics.kpis.storeOrders > 0
+                        ? formatRevenueBRL(analytics.kpis.overallAvgTicket)
+                        : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums">
+                      {analytics.kpis.ifoodRevenue + analytics.kpis.storeRevenue > 0
+                        ? formatPct(analytics.kpis.ifoodSharePct)
+                        : '—'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 4: MATRIZ GERAL                                                  */}
       {/* ==================================================================== */}
       {subTab === 'matrix' && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -1594,7 +2685,10 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setMatrixMetric(opt.id)}
+                    onClick={() => {
+                      setMatrixMetric(opt.id);
+                      setFocusMetric(opt.id);
+                    }}
                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       matrixMetric === opt.id
                         ? 'bg-emerald-700 text-white'
@@ -1685,8 +2779,29 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 )}
               </tbody>
               <tfoot>
+                {matrixMetric !== 'ticket' && analytics.matrix.rows.length > 0 && (
+                  <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 font-semibold text-slate-700 dark:text-slate-300">
+                    <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                      MÉDIA MENSAL
+                    </td>
+                    {analytics.matrix.stores.map((s) => (
+                      <td key={s.id} className="px-4 py-2.5 text-right font-mono tabular-nums">
+                        {formatMatrixCell(
+                          analytics.matrix.totals.monthlyAverage.cells[s.id],
+                          matrixMetric,
+                        )}
+                      </td>
+                    ))}
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 bg-emerald-50/40 dark:bg-emerald-950/20 border-l border-slate-200 dark:border-slate-800">
+                      {formatMatrixCell(
+                        analytics.matrix.totals.monthlyAverage.networkTotal,
+                        matrixMetric,
+                      )}
+                    </td>
+                  </tr>
+                )}
                 <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold">
-                  <td className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-950 px-4 py-3 text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800">
+                  <td className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-950 px-4 py-3 text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
                     TOTAL DO PERÍODO
                   </td>
                   {analytics.matrix.stores.map((s) => (
@@ -1805,9 +2920,9 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 registro(s) · Clique no ícone de lápis em qualquer linha para editar valores com confirmação antes de salvar.
               </span>
               <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                Subtotal filtrado: <strong>{formatCurrencyBRL(baseTotals.totalRev)}</strong> ·{' '}
+                Subtotal filtrado: <strong>{formatRevenueBRL(baseTotals.totalRev)}</strong> ·{' '}
                 {formatInt(baseTotals.totalOrd)} pedidos · TM{' '}
-                <strong>{formatCurrencyBRL(baseTotals.avgTicket)}</strong>
+                <strong>{formatRevenueBRL(baseTotals.avgTicket)}</strong>
               </span>
             </div>
           </section>
@@ -1887,7 +3002,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                               className="w-28 rounded border border-emerald-500 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-slate-100"
                             />
                           ) : (
-                            formatCurrencyBRL(entry.ifoodRevenue)
+                            formatRevenueBRL(entry.ifoodRevenue)
                           )}
                         </td>
 
@@ -1923,7 +3038,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                               className="w-28 rounded border border-emerald-500 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-mono text-slate-900 dark:text-slate-100"
                             />
                           ) : (
-                            formatCurrencyBRL(entry.storeRevenue)
+                            formatRevenueBRL(entry.storeRevenue)
                           )}
                         </td>
 
@@ -1946,10 +3061,10 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                         </td>
 
                         <td className="px-3.5 py-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                          {formatCurrencyBRL(totalRev)}
+                          {formatRevenueBRL(totalRev)}
                         </td>
                         <td className="px-3.5 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
-                          {totalOrd > 0 ? formatCurrencyBRL(tm) : '—'}
+                          {totalOrd > 0 ? formatRevenueBRL(tm) : '—'}
                         </td>
                         <td className="px-3.5 py-2 text-right whitespace-nowrap">
                           {isEditing ? (
@@ -2004,6 +3119,34 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                    <td className="px-3.5 py-3 whitespace-nowrap" colSpan={3}>
+                      TOTAL FILTRADO ({filteredBaseEntries.length} reg.)
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(baseTotals.ifoodRev)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(baseTotals.ifoodOrd)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatRevenueBRL(baseTotals.storeRev)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {formatInt(baseTotals.storeOrd)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {formatRevenueBRL(baseTotals.totalRev)}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                      {baseTotals.totalOrd > 0 ? formatRevenueBRL(baseTotals.avgTicket) : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                      {formatInt(baseTotals.totalOrd)} ped.
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </section>
@@ -2097,7 +3240,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
                   Já existe um registro para esta loja nesta competência (Total atual:{' '}
                   <strong>
-                    {formatCurrencyBRL(
+                    {formatRevenueBRL(
                       existingDuplicateForEntryForm.ifoodRevenue +
                         existingDuplicateForEntryForm.storeRevenue,
                     )}
@@ -2524,13 +3667,13 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                         </td>
                         <td className="px-3 py-1.5 font-medium">{r.storeName}</td>
                         <td className="px-3 py-1.5 text-right font-mono">
-                          {formatCurrencyBRL(r.ifoodRevenue)}
+                          {formatRevenueBRL(r.ifoodRevenue)}
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono">
                           {formatInt(r.ifoodOrders)}
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono">
-                          {formatCurrencyBRL(r.storeRevenue)}
+                          {formatRevenueBRL(r.storeRevenue)}
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono">
                           {formatInt(r.storeOrders)}
@@ -2538,6 +3681,25 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100">
+                      <td className="px-3 py-2" colSpan={2}>
+                        TOTAL DO ARQUIVO ({importPreview.rows.length} linhas)
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {formatRevenueBRL(importTotals.ifoodRev)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {formatInt(importTotals.ifoodOrd)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {formatRevenueBRL(importTotals.storeRev)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        {formatInt(importTotals.storeOrd)}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
                 {importPreview.rows.length > 20 && (
                   <p className="px-3 py-2 text-[11px] text-slate-500 border-t border-slate-100 dark:border-slate-800">
