@@ -44,13 +44,16 @@ export const YEAR_CHART_COLORS = [
   '#7c3aed', // violet-600
 ];
 
+export type RevenueMatrixOrder = 'chronological' | 'yoy_month';
+
 export interface RevenueFilterState {
   channel: RevenueChannel;
   years: number[];
-  monthNum: number | 'all';
+  months: number[]; // [] = all months (1..12)
   classification: 'all' | RevenueStoreClassification;
   status: 'all' | RevenueStoreStatus;
   storeIds: string[] | null; // null = all eligible stores
+  matrixOrder?: RevenueMatrixOrder;
 }
 
 export interface RevenueKpis {
@@ -67,6 +70,8 @@ export interface RevenueKpis {
 }
 
 export interface MonthlyConsolidatedPoint {
+  yearMonth: string;
+  year: number;
   monthNum: number;
   monthLabel: string;
   ifoodRevenue: number;
@@ -104,6 +109,8 @@ export interface MatrixCellStat {
 }
 
 export interface MatrixRowPoint {
+  yearMonth: string;
+  year: number;
   monthNum: number;
   monthLabel: string;
   cells: Record<string, MatrixCellStat>;
@@ -113,6 +120,7 @@ export interface MatrixRowPoint {
 export interface RevenueAnalyticsPayload {
   availableYears: number[];
   effectiveYears: number[];
+  effectiveMonths: number[];
   eligibleStores: FsRevenueStoreDoc[];
   activeStores: FsRevenueStoreDoc[];
   filteredEntries: FsRevenueEntryDoc[];
@@ -183,6 +191,12 @@ export function computeRevenueAnalytics(
       ? filters.years.filter((y) => yearsSet.has(y) || availableYears.length === 0)
       : availableYears;
 
+  const effectiveMonths =
+    filters.months.length > 0
+      ? Array.from(new Set(filters.months.filter((m) => m >= 1 && m <= 12))).sort((a, b) => a - b)
+      : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const monthSet = new Set(effectiveMonths);
+
   const eligibleStores = sortedStores.filter((s) => {
     if (filters.classification !== 'all' && s.classification !== filters.classification) {
       return false;
@@ -201,18 +215,13 @@ export function computeRevenueAnalytics(
   const activeStoreIds = new Set(activeStores.map((s) => s.id));
   const yearSet = new Set(effectiveYears);
 
-  // Entries matching year, classification/status/store selection (for monthly series & matrix)
-  const storeAndYearEntries = entries.filter(
+  // Entries matching store, year, AND selected months
+  const filteredEntries = entries.filter(
     (e) =>
       activeStoreIds.has(e.storeId) &&
-      (effectiveYears.length === 0 || yearSet.has(e.year)),
+      (effectiveYears.length === 0 || yearSet.has(e.year)) &&
+      monthSet.has(e.monthNum),
   );
-
-  // Entries also filtered by monthNum (for KPIs and store performance ranking)
-  const filteredEntries =
-    filters.monthNum === 'all'
-      ? storeAndYearEntries
-      : storeAndYearEntries.filter((e) => e.monthNum === filters.monthNum);
 
   let ifoodRevenue = 0;
   let ifoodOrders = 0;
@@ -253,26 +262,68 @@ export function computeRevenueAnalytics(
     entriesCount: filteredEntries.length,
   };
 
-  // Monthly Consolidated (1..12)
-  const monthlyBuckets = Array.from({ length: 12 }, (_, idx) => ({
-    monthNum: idx + 1,
-    monthLabel: REVENUE_MONTH_LABELS[idx],
-    ifoodRevenue: 0,
-    ifoodOrders: 0,
-    storeRevenue: 0,
-    storeOrders: 0,
-  }));
+  // Build ordered (year, monthNum) periods so 2025 & 2026 are NEVER merged anonymously
+  const existingPeriodKeys = new Set(entries.map((e) => makeYearMonthKey(e.year, e.monthNum)));
+  const yearsWithAnyEntries = new Set(entries.map((e) => e.year));
+  const seriesYears = effectiveYears.length > 0 ? effectiveYears : [new Date().getFullYear()];
+  const explicitMonthsSelected = filters.months.length > 0;
 
-  for (const e of storeAndYearEntries) {
-    const b = monthlyBuckets[e.monthNum - 1];
-    if (!b) continue;
-    b.ifoodRevenue += e.ifoodRevenue;
-    b.ifoodOrders += e.ifoodOrders;
-    b.storeRevenue += e.storeRevenue;
-    b.storeOrders += e.storeOrders;
+  interface PeriodDescriptor {
+    yearMonth: string;
+    year: number;
+    monthNum: number;
+    monthLabel: string;
   }
 
-  const monthlyConsolidated: MonthlyConsolidatedPoint[] = monthlyBuckets.map((b) => {
+  const chronoPeriods: PeriodDescriptor[] = [];
+  for (const y of seriesYears) {
+    const yearHasData = yearsWithAnyEntries.has(y);
+    for (const m of effectiveMonths) {
+      const ym = makeYearMonthKey(y, m);
+      if (explicitMonthsSelected || !yearHasData || existingPeriodKeys.has(ym)) {
+        chronoPeriods.push({
+          yearMonth: ym,
+          year: y,
+          monthNum: m,
+          monthLabel: formatYearMonthLabel(y, m),
+        });
+      }
+    }
+  }
+
+  // Monthly Consolidated by Year/Month (always chronological for time-series)
+  const periodTotalsMap = new Map<
+    string,
+    {
+      ifoodRevenue: number;
+      ifoodOrders: number;
+      storeRevenue: number;
+      storeOrders: number;
+    }
+  >();
+
+  for (const e of filteredEntries) {
+    const ym = makeYearMonthKey(e.year, e.monthNum);
+    const prev = periodTotalsMap.get(ym) || {
+      ifoodRevenue: 0,
+      ifoodOrders: 0,
+      storeRevenue: 0,
+      storeOrders: 0,
+    };
+    prev.ifoodRevenue += e.ifoodRevenue;
+    prev.ifoodOrders += e.ifoodOrders;
+    prev.storeRevenue += e.storeRevenue;
+    prev.storeOrders += e.storeOrders;
+    periodTotalsMap.set(ym, prev);
+  }
+
+  const monthlyConsolidated: MonthlyConsolidatedPoint[] = chronoPeriods.map((p) => {
+    const b = periodTotalsMap.get(p.yearMonth) || {
+      ifoodRevenue: 0,
+      ifoodOrders: 0,
+      storeRevenue: 0,
+      storeOrders: 0,
+    };
     const totRev = b.ifoodRevenue + b.storeRevenue;
     const totOrd = b.ifoodOrders + b.storeOrders;
     const filtRev =
@@ -289,8 +340,10 @@ export function computeRevenueAnalytics(
           : totOrd;
 
     return {
-      monthNum: b.monthNum,
-      monthLabel: b.monthLabel,
+      yearMonth: p.yearMonth,
+      year: p.year,
+      monthNum: p.monthNum,
+      monthLabel: p.monthLabel,
       ifoodRevenue: b.ifoodRevenue,
       ifoodOrders: b.ifoodOrders,
       storeRevenue: b.storeRevenue,
@@ -374,36 +427,22 @@ export function computeRevenueAnalytics(
     })
     .sort((a, b) => b.filteredRevenue - a.filteredRevenue);
 
-  // Multi-Store Monthly Matrix & Chart Series
+  // Multi-Store Monthly Matrix & Chart Series keyed by (yearMonth, storeId)
   const cellAccum = new Map<string, { revenue: number; orders: number }>();
-  for (const e of storeAndYearEntries) {
-    const key = `${e.monthNum}::${e.storeId}`;
+  for (const e of filteredEntries) {
+    const key = `${makeYearMonthKey(e.year, e.monthNum)}::${e.storeId}`;
     const prev = cellAccum.get(key) || { revenue: 0, orders: 0 };
     prev.revenue += getEntryRevenue(e, filters.channel);
     prev.orders += getEntryOrders(e, filters.channel);
     cellAccum.set(key, prev);
   }
 
-  const matrixRows: MatrixRowPoint[] = [];
-  const storeTotals: Record<string, { revenue: number; orders: number }> = {};
-  for (const s of activeStores) storeTotals[s.id] = { revenue: 0, orders: 0 };
-  let grandMatrixRev = 0;
-  let grandMatrixOrd = 0;
-
-  const multiStoreMonthly: Array<Record<string, number | string>> = [];
-
-  for (let m = 1; m <= 12; m++) {
-    const monthLabel = REVENUE_MONTH_LABELS[m - 1];
+  const buildRowForPeriod = (p: PeriodDescriptor): MatrixRowPoint => {
     const cells: Record<string, MatrixCellStat> = {};
     let rowRev = 0;
     let rowOrd = 0;
-    const chartPoint: Record<string, number | string> = {
-      monthNum: m,
-      monthLabel,
-    };
-
     for (const s of activeStores) {
-      const acc = cellAccum.get(`${m}::${s.id}`) || { revenue: 0, orders: 0 };
+      const acc = cellAccum.get(`${p.yearMonth}::${s.id}`) || { revenue: 0, orders: 0 };
       const ticket = calcTicket(acc.revenue, acc.orders);
       cells[s.id] = {
         revenue: Number(acc.revenue.toFixed(2)),
@@ -412,28 +451,63 @@ export function computeRevenueAnalytics(
       };
       rowRev += acc.revenue;
       rowOrd += acc.orders;
-      storeTotals[s.id].revenue += acc.revenue;
-      storeTotals[s.id].orders += acc.orders;
-
-      chartPoint[`${s.id}__rev`] = Number(acc.revenue.toFixed(2));
-      chartPoint[`${s.id}__ord`] = acc.orders;
-      chartPoint[`${s.id}__tkt`] = Number(ticket.toFixed(2));
     }
-
-    grandMatrixRev += rowRev;
-    grandMatrixOrd += rowOrd;
-
-    matrixRows.push({
-      monthNum: m,
-      monthLabel,
+    return {
+      yearMonth: p.yearMonth,
+      year: p.year,
+      monthNum: p.monthNum,
+      monthLabel: p.monthLabel,
       cells,
       networkTotal: {
         revenue: Number(rowRev.toFixed(2)),
         orders: rowOrd,
         ticket: Number(calcTicket(rowRev, rowOrd).toFixed(2)),
       },
-    });
-    multiStoreMonthly.push(chartPoint);
+    };
+  };
+
+  // Multi-Store Chart Series (chronological Year/Month)
+  const multiStoreMonthly: Array<Record<string, number | string>> = chronoPeriods.map((p) => {
+    const chartPoint: Record<string, number | string> = {
+      yearMonth: p.yearMonth,
+      year: p.year,
+      monthNum: p.monthNum,
+      monthLabel: p.monthLabel,
+    };
+    for (const s of activeStores) {
+      const acc = cellAccum.get(`${p.yearMonth}::${s.id}`) || { revenue: 0, orders: 0 };
+      const ticket = calcTicket(acc.revenue, acc.orders);
+      chartPoint[`${s.id}__rev`] = Number(acc.revenue.toFixed(2));
+      chartPoint[`${s.id}__ord`] = acc.orders;
+      chartPoint[`${s.id}__tkt`] = Number(ticket.toFixed(2));
+    }
+    return chartPoint;
+  });
+
+  // Matrix rows (chronological OR grouped side-by-side by month for YoY comparison)
+  const matrixPeriods =
+    filters.matrixOrder === 'yoy_month'
+      ? [...chronoPeriods].sort((a, b) =>
+          a.monthNum !== b.monthNum ? a.monthNum - b.monthNum : a.year - b.year,
+        )
+      : chronoPeriods;
+
+  const matrixRows: MatrixRowPoint[] = [];
+  const storeTotals: Record<string, { revenue: number; orders: number }> = {};
+  for (const s of activeStores) storeTotals[s.id] = { revenue: 0, orders: 0 };
+  let grandMatrixRev = 0;
+  let grandMatrixOrd = 0;
+
+  for (const p of matrixPeriods) {
+    const row = buildRowForPeriod(p);
+    matrixRows.push(row);
+    for (const s of activeStores) {
+      const acc = cellAccum.get(`${p.yearMonth}::${s.id}`) || { revenue: 0, orders: 0 };
+      storeTotals[s.id].revenue += acc.revenue;
+      storeTotals[s.id].orders += acc.orders;
+    }
+    grandMatrixRev += row.networkTotal.revenue;
+    grandMatrixOrd += row.networkTotal.orders;
   }
 
   const totalCells: Record<string, MatrixCellStat> = {};
@@ -446,12 +520,13 @@ export function computeRevenueAnalytics(
     };
   }
 
-  // YoY Comparison across all selected/available years (for activeStores)
+  // YoY Comparison across all selected/available years (for activeStores & effectiveMonths)
   const yoyYears = effectiveYears.length > 0 ? effectiveYears : availableYears;
   const yoyAccum = new Map<string, { revenue: number; orders: number }>();
   for (const e of entries) {
     if (!activeStoreIds.has(e.storeId)) continue;
     if (yoyYears.length > 0 && !yoyYears.includes(e.year)) continue;
+    if (!monthSet.has(e.monthNum)) continue;
     const key = `${e.monthNum}::${e.year}`;
     const prev = yoyAccum.get(key) || { revenue: 0, orders: 0 };
     prev.revenue += getEntryRevenue(e, filters.channel);
@@ -460,7 +535,7 @@ export function computeRevenueAnalytics(
   }
 
   const yoyComparison: Array<Record<string, number | string>> = [];
-  for (let m = 1; m <= 12; m++) {
+  for (const m of effectiveMonths) {
     const pt: Record<string, number | string> = {
       monthNum: m,
       monthLabel: REVENUE_MONTH_LABELS[m - 1],
@@ -477,6 +552,7 @@ export function computeRevenueAnalytics(
   return {
     availableYears,
     effectiveYears,
+    effectiveMonths,
     eligibleStores,
     activeStores,
     filteredEntries,

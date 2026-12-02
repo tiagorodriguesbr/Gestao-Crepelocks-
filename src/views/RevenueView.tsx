@@ -42,6 +42,7 @@ import {
   parseRevenueExcelFile,
   type ParsedRevenueImportResult,
   type RevenueFilterState,
+  type RevenueMatrixOrder,
 } from '../lib/revenueAnalytics';
 import {
   createRevenueStoreFs,
@@ -131,13 +132,14 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
   // Shared analytics filters
   const [channel, setChannel] = useState<RevenueChannel>('geral');
   const [selectedYears, setSelectedYears] = useState<number[]>([]);
-  const [monthNum, setMonthNum] = useState<number | 'all'>('all');
+  const [selectedMonths, setSelectedMonths] = useState<number[]>([]);
   const [classification, setClassification] = useState<'all' | RevenueStoreClassification>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | RevenueStoreStatus>('all');
   const [selectedStoreIds, setSelectedStoreIds] = useState<string[] | null>(null);
 
   // Matrix & YoY metric selectors
   const [matrixMetric, setMatrixMetric] = useState<RevenueMatrixMetric>('revenue');
+  const [matrixOrder, setMatrixOrder] = useState<RevenueMatrixOrder>('chronological');
   const [yoyMetric, setYoyMetric] = useState<RevenueMatrixMetric>('revenue');
 
   // Base table filters
@@ -204,12 +206,13 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
     () => ({
       channel,
       years: selectedYears,
-      monthNum,
+      months: selectedMonths,
       classification,
       status: statusFilter,
       storeIds: selectedStoreIds,
+      matrixOrder,
     }),
-    [channel, selectedYears, monthNum, classification, statusFilter, selectedStoreIds],
+    [channel, selectedYears, selectedMonths, classification, statusFilter, selectedStoreIds, matrixOrder],
   );
 
   const analytics = useMemo(
@@ -272,6 +275,17 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
         return next;
       }
       return [...prev, y].sort((a, b) => a - b);
+    });
+  };
+
+  // Helper to toggle months
+  const toggleMonth = (m: number) => {
+    setSelectedMonths((prev) => {
+      if (prev.includes(m)) {
+        return prev.filter((item) => item !== m);
+      }
+      const next = [...prev, m].sort((a, b) => a - b);
+      return next.length === 12 ? [] : next;
     });
   };
 
@@ -675,6 +689,15 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
   const channelLabel =
     CHANNEL_OPTIONS.find((c) => c.id === channel)?.label || 'Geral (Loja + iFood)';
 
+  const activeMonthsSummary =
+    selectedMonths.length === 0
+      ? 'Todos (Jan–Dez)'
+      : selectedMonths
+          .slice()
+          .sort((a, b) => a - b)
+          .map((m) => REVENUE_MONTH_LABELS[m - 1])
+          .join(', ');
+
   const existingDuplicateForEntryForm = entries.find(
     (e) =>
       e.year === entryForm.year &&
@@ -823,7 +846,43 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
+          {/* Months Multi-Toggle */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+              Meses:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedMonths([])}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap ${
+                selectedMonths.length === 0
+                  ? 'bg-emerald-700 text-white'
+                  : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              Todos (Jan–Dez)
+            </button>
+            {REVENUE_MONTH_LABELS.map((lbl, idx) => {
+              const mNum = idx + 1;
+              const active = selectedMonths.includes(mNum);
+              return (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => toggleMonth(mNum)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-emerald-700 text-white'
+                      : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>
               <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
                 Classificação da Loja
@@ -863,28 +922,12 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
 
             <div>
               <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
-                {subTab === 'dashboard' ? 'Competência Mensal (KPIs & Ranking)' : 'Escopo Mensal'}
+                Recorte Ativo
               </label>
-              {subTab === 'dashboard' ? (
-                <select
-                  value={monthNum}
-                  onChange={(e) =>
-                    setMonthNum(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                  }
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100"
-                >
-                  <option value="all">Todos os meses (Jan–Dez)</option>
-                  {REVENUE_MONTH_LABELS.map((lbl, idx) => (
-                    <option key={lbl} value={idx + 1}>
-                      {lbl} (Mês {String(idx + 1).padStart(2, '0')})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-500">
-                  Série completa Jan–Dez ({analytics.activeStores.length} lojas visíveis)
-                </div>
-              )}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-300 truncate">
+                <strong className="font-mono">{analytics.effectiveYears.join(', ') || '—'}</strong> ·{' '}
+                {activeMonthsSummary} · {analytics.activeStores.length} loja(s)
+              </div>
             </div>
           </div>
 
@@ -1133,7 +1176,7 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400">
-                    <th className="px-4 py-2.5 text-left font-semibold">Mês</th>
+                    <th className="px-4 py-2.5 text-left font-semibold">Mês / Ano</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Fat. iFood</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Ped. iFood</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Fat. Loja</th>
@@ -1147,11 +1190,14 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {analytics.monthlyConsolidated.map((row) => (
                     <tr
-                      key={row.monthNum}
+                      key={row.yearMonth}
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                     >
-                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-slate-100">
-                        {row.monthLabel}
+                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        <span>{REVENUE_MONTH_LABELS[row.monthNum - 1]}</span>
+                        <span className="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300">
+                          {row.year}
+                        </span>
                       </td>
                       <td className="px-4 py-2 text-right font-mono tabular-nums">
                         {formatCurrencyBRL(row.ifoodRevenue)}
@@ -1505,31 +1551,60 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
       {/* ==================================================================== */}
       {subTab === 'matrix' && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Matriz Geral — Mês × Lojas ({channelLabel})
+                Matriz Geral — Competência (Mês/Ano) × Lojas ({channelLabel})
               </h2>
               <p className="text-xs text-slate-500">
-                Anos: {analytics.effectiveYears.join(', ') || 'Todos'} · Alterne entre Faturamento, Pedidos e Ticket Médio
+                Anos: {analytics.effectiveYears.join(', ') || 'Todos'} · Meses: {activeMonthsSummary} · Alterne entre Faturamento, Pedidos e Ticket Médio
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {METRIC_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMatrixMetric(opt.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    matrixMetric === opt.id
-                      ? 'bg-emerald-700 text-white'
-                      : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {analytics.effectiveYears.length > 1 && (
+                <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-950">
+                  <button
+                    type="button"
+                    onClick={() => setMatrixOrder('chronological')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      matrixOrder === 'chronological'
+                        ? 'bg-slate-900 text-white dark:bg-emerald-700'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Cronológico
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMatrixOrder('yoy_month')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      matrixOrder === 'yoy_month'
+                        ? 'bg-slate-900 text-white dark:bg-emerald-700'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Comparar Mês a Mês (YoY)
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {METRIC_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMatrixMetric(opt.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      matrixMetric === opt.id
+                        ? 'bg-emerald-700 text-white'
+                        : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1537,8 +1612,8 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-700 dark:text-slate-300">
-                  <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 px-4 py-3 text-left font-semibold min-w-[140px] border-r border-slate-200 dark:border-slate-800">
-                    Mês
+                  <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 px-4 py-3 text-left font-semibold min-w-[160px] border-r border-slate-200 dark:border-slate-800">
+                    Mês / Ano
                   </th>
                   {analytics.matrix.stores.map((s) => (
                     <th key={s.id} className="px-4 py-3 text-right font-semibold min-w-[125px]">
@@ -1554,27 +1629,60 @@ export const RevenueView: React.FC<RevenueViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {analytics.matrix.rows.map((row) => (
-                  <tr
-                    key={row.monthNum}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
-                  >
-                    <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 px-4 py-2.5 font-semibold text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800">
-                      {row.monthLabel}
-                    </td>
-                    {analytics.matrix.stores.map((s) => (
-                      <td
-                        key={s.id}
-                        className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
-                      >
-                        {formatMatrixCell(row.cells[s.id], matrixMetric)}
+                {analytics.matrix.rows.map((row, idx) => {
+                  const prevRow = idx > 0 ? analytics.matrix.rows[idx - 1] : null;
+                  const groupChanged =
+                    prevRow !== null &&
+                    (matrixOrder === 'yoy_month'
+                      ? prevRow.monthNum !== row.monthNum
+                      : prevRow.year !== row.year);
+                  const yearIdx = analytics.effectiveYears.indexOf(row.year);
+                  const isLatestYear = yearIdx === analytics.effectiveYears.length - 1;
+                  return (
+                    <tr
+                      key={row.yearMonth}
+                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 ${
+                        groupChanged ? 'border-t-2 border-slate-300 dark:border-slate-700' : ''
+                      }`}
+                    >
+                      <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 px-4 py-2.5 font-semibold text-slate-900 dark:text-slate-100 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>{REVENUE_MONTH_LABELS[row.monthNum - 1]}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold ${
+                              isLatestYear
+                                ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {row.year}
+                          </span>
+                        </div>
                       </td>
-                    ))}
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/20 border-l border-slate-200 dark:border-slate-800">
-                      {formatMatrixCell(row.networkTotal, matrixMetric)}
+                      {analytics.matrix.stores.map((s) => (
+                        <td
+                          key={s.id}
+                          className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                        >
+                          {formatMatrixCell(row.cells[s.id], matrixMetric)}
+                        </td>
+                      ))}
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/20 border-l border-slate-200 dark:border-slate-800">
+                        {formatMatrixCell(row.networkTotal, matrixMetric)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {analytics.matrix.rows.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={analytics.matrix.stores.length + 2}
+                      className="px-4 py-8 text-center text-slate-500"
+                    >
+                      Nenhum dado encontrado para a combinação de anos, meses e lojas selecionada.
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 font-bold">
