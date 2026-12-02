@@ -17,6 +17,7 @@ import {
   getCurrentAuthProviders,
   linkOrUpdateOwnPasswordFs,
   sendUserPasswordResetFs,
+  updateTargetUserPasswordFs,
   updateUserAccessFs,
 } from '../lib/firestoreStore';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/firebase';
@@ -239,10 +240,20 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
 
   // Edit user modal
   const [editUser, setEditUser] = useState<AuthUser | null>(null);
+  const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('franqueado');
   const [editActive, setEditActive] = useState(true);
   const [editStores, setEditStores] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Manage target user password modal
+  const [passwordModalUser, setPasswordModalUser] = useState<AuthUser | null>(null);
+  const [targetCurrentPassword, setTargetCurrentPassword] = useState('');
+  const [targetNewPassword, setTargetNewPassword] = useState('');
+  const [targetConfirmPassword, setTargetConfirmPassword] = useState('');
+  const [showTargetCurrentPass, setShowTargetCurrentPass] = useState(false);
+  const [showTargetNewPass, setShowTargetNewPass] = useState(false);
+  const [updatingTargetPass, setUpdatingTargetPass] = useState(false);
 
   const [sendingResetFor, setSendingResetFor] = useState<string | null>(null);
 
@@ -318,9 +329,19 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
 
   const openEditModal = (u: AuthUser) => {
     setEditUser(u);
+    setEditName(u.name);
     setEditRole(u.role);
     setEditActive(u.active);
     setEditStores(u.assignedStoreIds);
+  };
+
+  const openPasswordModal = (u: AuthUser) => {
+    setPasswordModalUser(u);
+    setTargetCurrentPassword('');
+    setTargetNewPassword('');
+    setTargetConfirmPassword('');
+    setShowTargetCurrentPass(false);
+    setShowTargetNewPass(false);
   };
 
   const handleSaveUserEdit = async (e: React.FormEvent) => {
@@ -329,16 +350,55 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
     setSavingEdit(true);
     try {
       await updateUserAccessFs(user, editUser, users, stores, {
+        name: editName,
         role: editRole,
         active: editActive,
         assignedStoreIds: editStores,
       });
       setEditUser(null);
-      onNotify(`Permissões de ${editUser.name} atualizadas.`, 'info');
+      onNotify(`Permissões de ${editName.trim() || editUser.name} atualizadas.`, 'info');
     } catch (err) {
       onNotify((err as Error).message, 'error');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleUpdateTargetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordModalUser) return;
+    if (!targetCurrentPassword) {
+      onNotify('Informe a senha atual do usuário.', 'error');
+      return;
+    }
+    if (targetNewPassword.length < 6) {
+      onNotify('A nova senha deve ter no mínimo 6 caracteres.', 'error');
+      return;
+    }
+    if (targetNewPassword !== targetConfirmPassword) {
+      onNotify('A confirmação da nova senha não confere.', 'error');
+      return;
+    }
+
+    setUpdatingTargetPass(true);
+    try {
+      await updateTargetUserPasswordFs(user, passwordModalUser, stores, {
+        currentPassword: targetCurrentPassword,
+        newPassword: targetNewPassword,
+      });
+      const targetLabel = `${passwordModalUser.name} (${passwordModalUser.email})`;
+      setPasswordModalUser(null);
+      setTargetCurrentPassword('');
+      setTargetNewPassword('');
+      setTargetConfirmPassword('');
+      onNotify(
+        `Senha de acesso de ${targetLabel} alterada com sucesso. Você permanece conectado como Master.`,
+        'info',
+      );
+    } catch (err) {
+      onNotify((err as Error).message, 'error');
+    } finally {
+      setUpdatingTargetPass(false);
     }
   };
 
@@ -819,18 +879,15 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
                     </td>
                     <td className="py-3 pl-3 pr-6 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
-                        {u.authMethod === 'password' && (
-                          <button
-                            type="button"
-                            disabled={sendingResetFor === u.email}
-                            onClick={() => void handleSendReset(u.email)}
-                            title="Enviar e-mail de redefinição de senha"
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <Mail className="w-3 h-3" />
-                            Redefinir senha
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => openPasswordModal(u)}
+                          title="Alterar senha ou enviar link de redefinição"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          Alterar senha
+                        </button>
                         {!isRootMaster ? (
                           <button
                             type="button"
@@ -877,6 +934,19 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
             </div>
 
             <form onSubmit={(e) => void handleSaveUserEdit(e)} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Nome do Usuário
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Nível de Acesso
@@ -929,6 +999,24 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
                 Conta ativa (desmarque para bloquear login imediatamente)
               </label>
 
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 px-3 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Precisa trocar a senha de login?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editUser;
+                    setEditUser(null);
+                    openPasswordModal(target);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Alterar / redefinir senha
+                </button>
+              </div>
+
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
@@ -946,6 +1034,162 @@ export const AccessMfaView: React.FC<AccessMfaViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manage User Password Modal */}
+      {passwordModalUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Alterar Senha — {passwordModalUser.name}
+                </h2>
+                <p className="text-xs font-mono text-slate-500 mt-0.5">
+                  {passwordModalUser.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalUser(null)}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleUpdateTargetPassword(e)} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Senha Atual do Usuário
+                </label>
+                <div className="relative">
+                  <input
+                    type={showTargetCurrentPass ? 'text' : 'password'}
+                    required
+                    value={targetCurrentPassword}
+                    onChange={(e) => setTargetCurrentPassword(e.target.value)}
+                    placeholder="Informe a senha atual da conta"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3 pr-9 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTargetCurrentPass((s) => !s)}
+                    aria-label="Mostrar senha atual"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    {showTargetCurrentPass ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Nova Senha
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const generated = generateTempPassword();
+                      setTargetNewPassword(generated);
+                      setTargetConfirmPassword(generated);
+                      setShowTargetNewPass(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Gerar senha
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showTargetNewPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={targetNewPassword}
+                    onChange={(e) => setTargetNewPassword(e.target.value)}
+                    placeholder="Mínimo 6 caracteres"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3 pr-9 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTargetNewPass((s) => !s)}
+                    aria-label="Mostrar nova senha"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    {showTargetNewPass ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Confirmar Nova Senha
+                </label>
+                <input
+                  type={showTargetNewPass ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={targetConfirmPassword}
+                  onChange={(e) => setTargetConfirmPassword(e.target.value)}
+                  placeholder="Repita a nova senha"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalUser(null)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingTargetPass}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {updatingTargetPass ? 'Alterando...' : 'Alterar Senha Agora'}
+                </button>
+              </div>
+            </form>
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Não sabe a senha atual?
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Por segurança do Firebase Authentication, a troca direta pelo navegador exige a senha atual da conta. Caso o usuário tenha esquecido, envie o link oficial de redefinição para o e-mail dele:
+              </p>
+              <button
+                type="button"
+                disabled={sendingResetFor === passwordModalUser.email}
+                onClick={() => void handleSendReset(passwordModalUser.email)}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                {sendingResetFor === passwordModalUser.email
+                  ? 'Enviando e-mail...'
+                  : `Enviar link de redefinição para ${passwordModalUser.email}`}
+              </button>
+            </div>
           </div>
         </div>
       )}

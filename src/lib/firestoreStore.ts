@@ -23,6 +23,7 @@ import {
   reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
   updatePassword,
   updateProfile,
@@ -3101,7 +3102,94 @@ export async function updateUserAccessFs(
 }
 
 export async function sendUserPasswordResetFs(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+  try {
+    await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+  } catch (err) {
+    const code = (err as { code?: string }).code || '';
+    if (code === 'auth/user-not-found') {
+      throw new Error('Este e-mail não possui conta ativa no Firebase Authentication.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Formato de e-mail inválido.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Muitas solicitações seguidas. Aguarde alguns minutos antes de reenviar.');
+    }
+    throw new Error((err as Error).message || 'Não foi possível enviar o e-mail de redefinição.');
+  }
+}
+
+export async function updateTargetUserPasswordFs(
+  currentMaster: AuthUser,
+  targetUser: AuthUser,
+  allStores: StoreDoc[],
+  params: {
+    currentPassword: string;
+    newPassword: string;
+  },
+): Promise<void> {
+  if (currentMaster.role !== 'admin_master') {
+    throw new Error('Apenas o Administrador Master pode alterar senhas de outros usuários.');
+  }
+  const currentPassword = params.currentPassword;
+  const newPassword = params.newPassword;
+  if (!currentPassword) {
+    throw new Error('Informe a senha atual do usuário para confirmar a alteração.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('A nova senha deve ter no mínimo 6 caracteres.');
+  }
+
+  const targetEmail = targetUser.email.trim().toLowerCase();
+  const currentSessionEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+  const isSelf =
+    targetUser.uid === auth.currentUser?.uid ||
+    (currentSessionEmail.length > 0 && targetEmail === currentSessionEmail);
+
+  if (isSelf) {
+    await linkOrUpdateOwnPasswordFs({ currentPassword, newPassword });
+  } else {
+    const secAuth = getProvisioningAuth();
+    try {
+      const cred = await signInWithEmailAndPassword(secAuth, targetEmail, currentPassword);
+      await updatePassword(cred.user, newPassword);
+    } catch (err) {
+      const code = (err as { code?: string }).code || '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        throw new Error('A senha atual informada para este usuário está incorreta.');
+      }
+      if (code === 'auth/user-not-found') {
+        throw new Error('Usuário não encontrado no Firebase Authentication.');
+      }
+      if (code === 'auth/user-disabled') {
+        throw new Error('Esta conta está desativada no Firebase Authentication.');
+      }
+      if (code === 'auth/weak-password') {
+        throw new Error('Nova senha muito fraca. Utilize ao menos 6 caracteres combinando letras e números.');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Muitas tentativas seguidas. Aguarde alguns minutos ou envie o link por e-mail.');
+      }
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('O provedor E-mail/senha não está ativado no Firebase Authentication.');
+      }
+      throw new Error((err as Error).message || 'Não foi possível alterar a senha do usuário.');
+    } finally {
+      await signOut(secAuth).catch(() => {
+        // ignore cleanup signOut errors
+      });
+    }
+  }
+
+  const logStore = allStores.find((s) => s.id === 'matriz') || allStores[0];
+  if (logStore) {
+    await writeStoreAuditLog(logStore, currentMaster, {
+      tableName: 'users',
+      recordId: targetUser.uid,
+      action: 'USER',
+      summary: `Senha de acesso atualizada pelo Administrador Master para "${targetUser.name}" (${targetEmail}).`,
+    });
+  }
 }
 
 export function getCurrentAuthProviders(): { hasGoogle: boolean; hasPassword: boolean } {
